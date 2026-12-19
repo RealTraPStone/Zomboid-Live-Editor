@@ -1,0 +1,28 @@
+# Zomboid Live Editor
+
+Windows-Editor für Project Zomboid Build 42 mit RCON, lokalem Item-Katalog und serverseitiger Java-Erweiterung. Der Editor lädt vorhandene Spiel- und Workshop-Icons aus der lokalen Installation. Online- und Offline-Funktionen setzen die Server-JAR voraus.
+
+## Installation
+
+Die aktuelle EXE aus GitHub Releases herunterladen und starten. RCON-Host, Port und Passwort eingeben. Verbindungsdaten können mit Windows-DPAPI verschlüsselt gespeichert werden.
+
+Die Server-JAR kann im Editor unter **Server-JAR installieren** heruntergeladen oder über AMP-SFTP installiert werden. Für SFTP ist WinSCP nötig. Die Server-JAR liegt im Hauptverzeichnis der AMP-Instanz; unter Additional Java Startup Parameters muss `-javaagent:ZomboidLiveEditorServer.jar` gesetzt sein. Anschließend den Dedicated Server neu starten.
+
+Der Editor prüft beim Start auf neuere Versionsnummern und zeigt die Verfügbarkeit im Protokoll an. Über **Updates überprüfen** wird das aktuelle stabile Release geladen, per SHA-256 geprüft, die EXE ausgetauscht und das Programm neu gestartet.
+
+## Release-Workflow
+
+Das Repository muss `RealTraPStone/Zomboid-Live-Editor` heißen. Der öffentliche Release-Kanal wird fest im Editor verwendet. Unter Actions kann der Workflow Build and publish release gestartet werden. Ein Push mit geänderter release-version.txt auf main startet ihn ebenfalls.
+
+Für eine neue Version:
+1. DesktopVersion in desktop/Updates.cs und Fenstertitel in desktop/native.cs hochsetzen.
+2. Bei Serveränderungen Bridge-Version in server/src/Bridge.java und BundledServerVersion in desktop/Updates.cs entsprechend setzen.
+3. release-version.txt aktualisieren, Änderungen committen und auf main pushen.
+4. Prüfen, dass ein neues stabiles GitHub Release mit folgenden drei Assets veröffentlicht wurde: Zomboid-Live-Editor.exe, ZomboidLiveEditorServer.jar, checksums.sha256.
+
+Build lokal: Windows PowerShell, Node.js 22, JDK 11 oder neuer und .NET Framework 4.x. `./build.ps1` erzeugt die drei Release-Dateien.
+
+Die Anwendung bundelt eine Node.js-Laufzeit. Deren Open-Source-Lizenz und Drittanbieterhinweise sind unter https://github.com/nodejs/node/blob/v22.x/LICENSE verfügbar. Keine Spielassets oder Zugangsdaten sind in diesem Repository enthalten.
+
+Die Server-Erweiterung wurde gegen die Klassen von Build 42.23.0 und mit simulierten Spielobjekten getestet. Ein Praxistest nach Spielversion-Updates ist erforderlich.
+
