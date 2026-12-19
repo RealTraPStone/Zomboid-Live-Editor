@@ -180,8 +180,9 @@ internal static class Appearance {
             }
             if(l.SmallImageList!=null&&e.Item.ImageIndex>=0&&e.Item.ImageIndex<l.SmallImageList.Images.Count){
                 using(Image image=l.SmallImageList.Images[e.Item.ImageIndex]){
-                    int size=Math.Min(l.SmallImageList.ImageSize.Width,e.Bounds.Height-4);
-                    e.Graphics.DrawImage(image,new Rectangle(x,e.Bounds.Y+(e.Bounds.Height-size)/2,size,size));x+=size+8;
+                    int height=Math.Min(l.SmallImageList.ImageSize.Height,e.Bounds.Height-4);
+                    int width=Math.Max(1,l.SmallImageList.ImageSize.Width*height/l.SmallImageList.ImageSize.Height);
+                    e.Graphics.DrawImage(image,new Rectangle(x,e.Bounds.Y+(e.Bounds.Height-height)/2,width,height));x+=width+8;
                 }
             }
         }

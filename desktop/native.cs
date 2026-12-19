@@ -59,11 +59,13 @@ internal class EditorForm:Form {
     readonly ComboBox regionSelect=new ComboBox(){Width=240,DropDownStyle=ComboBoxStyle.DropDownList};
     readonly Label toolSelection=new Label(),regionCoordinates=new Label(),vehicleCount=new Label();
     readonly ListView vehicleList=new ListView(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false};
-    readonly ImageList vehicleIcons=new ImageList(){ImageSize=new Size(48,48),ColorDepth=ColorDepth.Depth32Bit};
+    readonly ImageList vehicleIcons=new ImageList(){ImageSize=new Size(96,64),ColorDepth=ColorDepth.Depth32Bit};
     readonly TextBox vehicleSearch=new TextBox(){Width=210};
     readonly Button vehiclePrev=new Button(),vehicleNext=new Button();
-    List<Dictionary<string,object>> skillData=new List<Dictionary<string,object>>(),vehicleData=new List<Dictionary<string,object>>(),regionData=new List<Dictionary<string,object>>();
-    int vehiclePage,vehicleGeneration;
+    List<Dictionary<string,object>> skillData=new List<Dictionary<string,object>>(),localVehicleData=new List<Dictionary<string,object>>(),serverVehicleRows=new List<Dictionary<string,object>>(),vehicleData=new List<Dictionary<string,object>>(),regionData=new List<Dictionary<string,object>>();
+    int vehiclePage,vehicleGeneration,connectionGeneration;
+    bool vehicleLoading,vehicleVerified,serverConnected;
+    Button vehicleSpawn,vehicleRefresh;
     readonly ListBox players=new ListBox();
     readonly TextBox log=new TextBox();
     readonly Label status=new Label(), count=new Label(),pageTitle=new Label(),pageDescription=new Label(),playerMetric=new Label(),catalogMetric=new Label(),modMetric=new Label(),selectedPreview=new Label();
@@ -111,7 +113,7 @@ internal class EditorForm:Form {
         status.Text=Localization.T("Startet …");status.Tag="accent";status.TextAlign=ContentAlignment.MiddleRight;status.Dock=DockStyle.Fill;mast.Controls.Add(status,1,0);main.Controls.Add(mast,0,0);
         screenHost.Dock=DockStyle.Fill;screenHost.Tag="background";screenHost.Margin=new Padding(0);main.Controls.Add(screenHost,0,1);shell.Controls.Add(main,1,0);Controls.Add(shell);
         CreateOverview();CreatePlayers();CreateCatalog();CreateTools();CreateConsole();CreateSettings();
-        foreach(string key in new[]{"host","port","password"})fields[key].TextChanged+=(s,e)=>{players.Items.Clear();fields["player"].Clear();playerMetric.Text="0";RefreshToolPlayers();status.Text=Localization.T("Bereit");};
+        foreach(string key in new[]{"host","port","password"})fields[key].TextChanged+=(s,e)=>{connectionGeneration++;serverConnected=false;vehicleVerified=false;serverVehicleRows.Clear();vehicleData.Clear();players.Items.Clear();fields["player"].Clear();playerMetric.Text="0";RefreshToolPlayers();RenderVehicles();status.Text=Localization.T("Bereit");};
         string initial=screens.ContainsKey(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";
         catalogSearchTimer.Tick+=(sender,e)=>{catalogSearchTimer.Stop();currentPage=0;RenderCatalog();};vehicleSearchTimer.Tick+=(sender,e)=>{vehicleSearchTimer.Stop();vehiclePage=0;RenderVehicles();};gameUpdateTimer.Tick+=async(sender,e)=>await CheckGameFiles(false);ShowScreen(initial);ApplyAppearance();RenderCatalog();
         Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>{closing=true;catalogSearchTimer.Stop();vehicleSearchTimer.Stop();gameUpdateTimer.Stop();Stop();};ResumeLayout(true);
@@ -123,7 +125,7 @@ internal class EditorForm:Form {
     void ShowScreen(string name){
         if(!screens.ContainsKey(name))return;
         activePage=name;foreach(var entry in screens)entry.Value.Visible=entry.Key==name;
-        screens[name].BringToFront();pageTitle.Text=Localization.T(name);pageDescription.Text=Localization.T(descriptions[name]);if(name=="Item-Katalog"&&fields.ContainsKey("search"))RenderCatalog();if(name=="Werkzeuge"&&fields.ContainsKey("perk")){RefreshToolPlayers();RenderVehicles();}
+        screens[name].BringToFront();pageTitle.Text=Localization.T(name);pageDescription.Text=Localization.T(descriptions[name]);if(name=="Item-Katalog"&&fields.ContainsKey("search"))RenderCatalog();if(name=="Werkzeuge"&&fields.ContainsKey("perk")){RefreshToolPlayers();RenderVehicles();if(serverConnected&&!vehicleVerified&&!vehicleLoading){var load=LoadServerVehicles();}}
         foreach(var entry in navigation){entry.Value.Tag=entry.Key==name?"nav-active":"nav";Appearance.Apply(entry.Value);}
     }
     TableLayoutPanel Grid(int cols,int rows,string role="background"){
@@ -270,15 +272,17 @@ internal class EditorForm:Form {
         Action(a,"Zur Region teleportieren",async()=>{if(regionSelect.SelectedItem==null){MessageBox.Show(Localization.T("Bitte eine Region auswählen."),Text);return;}if(Confirm("Spieler teleportieren?"))await RunTool("teleportCoords");},240,true);
         Note(a,"Die Regionen verwenden Spawnpunkte aus den installierten Karten.",240);
         card=Card();cards.Controls.Add(card,2,0);
-        var vp=Grid(1,5,"surface");vp.RowStyles.Add(new RowStyle(SizeType.Absolute,43));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,48));vp.RowStyles.Add(new RowStyle(SizeType.Percent,100));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,52));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,52));card.Controls.Add(vp);
+        var vp=Grid(1,6,"surface");vp.RowStyles.Add(new RowStyle(SizeType.Absolute,43));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,48));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,42));vp.RowStyles.Add(new RowStyle(SizeType.Percent,100));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,52));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,52));card.Controls.Add(vp);
         var vh=Row();vh.Controls.Add(LabelFor("Fahrzeuge","heading"));vp.Controls.Add(vh,0,0);
-        var sr=Row();vehicleSearch.Dock=DockStyle.Fill;vehicleSearch.Margin=new Padding(0,4,0,4);sr.Controls.Add(vehicleSearch);sr.Layout+=(s,e)=>{int width=Math.Max(90,sr.ClientSize.Width-10);if(vehicleSearch.Width!=width)vehicleSearch.Width=width;};vehicleSearch.TextChanged+=(s,e)=>{vehicleSearchTimer.Stop();vehicleSearchTimer.Start();};vp.Controls.Add(sr,0,1);
+        var vr=Row();vehicleRefresh=Action(vr,"Server-Fahrzeuge laden",LoadServerVehicles,195);vp.Controls.Add(vr,0,1);
+        var sr=Row();vehicleSearch.Dock=DockStyle.Fill;vehicleSearch.Margin=new Padding(0,4,0,4);sr.Controls.Add(vehicleSearch);sr.Layout+=(s,e)=>{int width=Math.Max(90,sr.ClientSize.Width-10);if(vehicleSearch.Width!=width)vehicleSearch.Width=width;};vehicleSearch.TextChanged+=(s,e)=>{vehicleSearchTimer.Stop();vehicleSearchTimer.Start();};vp.Controls.Add(sr,0,2);
         vehicleList.SmallImageList=vehicleIcons;vehicleList.Columns.Add("Fahrzeug",200);vehicleList.SelectedIndexChanged+=(s,e)=>{
             var entry=vehicleList.SelectedItems.Count>0?vehicleList.SelectedItems[0].Tag as Dictionary<string,object>:null;
             fields["vehicle"].Text=entry==null?"":V(entry,"id");
-        };vp.Controls.Add(vehicleList,0,2);
-        var paging=Row();StyleButton(vehiclePrev,"‹",42);StyleButton(vehicleNext,"›",42);vehiclePrev.Click+=(s,e)=>{vehiclePage--;RenderVehicles();};vehicleNext.Click+=(s,e)=>{vehiclePage++;RenderVehicles();};paging.Controls.Add(vehiclePrev);paging.Controls.Add(vehicleNext);vehicleCount.AutoSize=true;vehicleCount.Tag="muted";vehicleCount.Margin=new Padding(3,13,0,0);paging.Controls.Add(vehicleCount);vp.Controls.Add(paging,0,3);
-        var spawn=Row();Action(spawn,"Fahrzeug spawnen",async()=>{if(Confirm("Fahrzeug erzeugen?"))await RunTool("vehicle");},190,true);vp.Controls.Add(spawn,0,4);
+            if(vehicleSpawn!=null)vehicleSpawn.Enabled=vehicleVerified&&!vehicleLoading&&entry!=null;
+        };vp.Controls.Add(vehicleList,0,3);
+        var paging=Row();StyleButton(vehiclePrev,"‹",42);StyleButton(vehicleNext,"›",42);vehiclePrev.Click+=(s,e)=>{vehiclePage--;RenderVehicles();};vehicleNext.Click+=(s,e)=>{vehiclePage++;RenderVehicles();};paging.Controls.Add(vehiclePrev);paging.Controls.Add(vehicleNext);vehicleCount.AutoSize=true;vehicleCount.Tag="muted";vehicleCount.Margin=new Padding(3,13,0,0);paging.Controls.Add(vehicleCount);vp.Controls.Add(paging,0,4);
+        var spawn=Row();vehicleSpawn=Action(spawn,"Fahrzeug spawnen",async()=>{if(Confirm("Fahrzeug erzeugen?"))await RunTool("vehicle");},190,true);vehicleSpawn.Enabled=false;vp.Controls.Add(spawn,0,5);
     }
     sealed class ToolChoice{
         public string Id{get;set;}public string Name{get;set;}public Dictionary<string,object> Data{get;set;}
@@ -288,7 +292,13 @@ internal class EditorForm:Form {
         if(!players.Items.Contains(fields["player"].Text)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}
         if(action=="teleport"&&(!players.Items.Contains(fields["target"].Text)||fields["player"].Text==fields["target"].Text))return;
         if(action=="xp"&&String.IsNullOrWhiteSpace(fields["perk"].Text)){MessageBox.Show(Localization.T("Bitte eine Fähigkeit auswählen."),Text);return;}
-        if(action=="vehicle"&&String.IsNullOrWhiteSpace(fields["vehicle"].Text)){MessageBox.Show(Localization.T("Bitte ein Fahrzeug auswählen."),Text);return;}
+        if(action=="vehicle"){
+            string id=fields["vehicle"].Text;
+            if(!vehicleVerified||vehicleLoading||!vehicleData.Any(x=>V(x,"id")==id)){MessageBox.Show(Localization.T("Bitte ein Fahrzeug vom Server auswählen."),Text);return;}
+            string result=await BridgeCommand("zle1 spawnVehicle "+EncodeBridge(fields["player"].Text)+" "+EncodeBridge(id)+" -");
+            await Task.Delay(1050);
+            Write(DecodeBridge(result));return;
+        }
         await Run(action);
     }
     void RefreshToolPlayers(){
@@ -313,11 +323,46 @@ internal class EditorForm:Form {
         return response.ContainsKey(key)?((System.Collections.IEnumerable)response[key]).Cast<Dictionary<string,object>>().ToList():new List<Dictionary<string,object>>();
     }
     void PopulateTools(Dictionary<string,object> response){
-        skillData=ToolEntries(response,"skills");vehicleData=ToolEntries(response,"vehicles");regionData=ToolEntries(response,"regions");
+        skillData=ToolEntries(response,"skills");localVehicleData=ToolEntries(response,"vehicles");regionData=ToolEntries(response,"regions");MergeServerVehicles();
         FillSkills(skillData);
         regionSelect.Items.Clear();foreach(var region in regionData)regionSelect.Items.Add(new ToolChoice(){Name=V(region,"name"),Id=V(region,"name"),Data=region});
         if(regionSelect.Items.Count>0)regionSelect.SelectedIndex=0;
         vehiclePage=0;RenderVehicles();
+    }
+    static string EncodeBridge(string value){return Convert.ToBase64String(Encoding.UTF8.GetBytes(value)).TrimEnd('=').Replace('+','-').Replace('/','_');}
+    static string DecodeBridge(string result){
+        string[] reply=result.Split(new[]{' '},3);if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Server-Erweiterung v0.17 oder neuer erforderlich."));
+        string decoded=Encoding.UTF8.GetString(Convert.FromBase64String(reply[2]));if(reply[1]!="OK")throw new Exception(decoded=="Unknown operation"?Localization.T("Server-Erweiterung v0.17 oder neuer erforderlich."):decoded);return decoded;
+    }
+    async Task LoadServerVehicles(){
+        if(vehicleLoading||closing||url==null)return;
+        vehicleLoading=true;vehicleVerified=false;serverVehicleRows.Clear();vehicleData.Clear();RenderVehicles();if(vehicleRefresh!=null)vehicleRefresh.Enabled=false;
+        int revision=connectionGeneration;var entries=new List<Dictionary<string,object>>();
+        try{
+            for(int offset=0;offset<=10000;offset+=100){
+                string decoded=DecodeBridge(await BridgeCommand("zle1 vehicles c2VydmVy - "+EncodeBridge(offset.ToString())));
+                if(closing||revision!=connectionGeneration)return;
+                var lines=decoded.Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
+                foreach(string line in lines){var cells=line.Split('\t');if(cells.Length!=4)throw new IOException("Ungültige Fahrzeugliste.");entries.Add(new Dictionary<string,object>{{"id",cells[0]},{"mod",cells[1]},{"model",cells[2]},{"skin",cells[3]}});}
+                await Task.Delay(1050);if(closing||revision!=connectionGeneration)return;
+                if(lines.Length<100){serverVehicleRows=entries;vehicleVerified=true;serverConnected=true;MergeServerVehicles();Write(entries.Count+" "+Localization.T("Server-Fahrzeuge geladen."));return;}
+            }
+            throw new IOException("Fahrzeugliste zu groß.");
+        }catch(Exception e){if(!closing){Write(e.Message);vehicleCount.Text=Localization.T("Serverliste fehlt");}}
+        finally{vehicleLoading=false;if(!closing){vehicleRefresh.Enabled=true;RenderVehicles();}}
+    }
+    void MergeServerVehicles(){
+        vehicleData=new List<Dictionary<string,object>>();if(!vehicleVerified)return;
+        var local=localVehicleData.GroupBy(v=>V(v,"id"),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.ToList(),StringComparer.OrdinalIgnoreCase);
+        foreach(var server in serverVehicleRows){
+            List<Dictionary<string,object>> choices;local.TryGetValue(V(server,"id"),out choices);
+            var matches=choices==null?new List<Dictionary<string,object>>():choices.Where(x=>V(x,"mod").Equals(V(server,"mod"),StringComparison.OrdinalIgnoreCase)).ToList();
+            var match=matches.FirstOrDefault(x=>V(x,"model").Equals(V(server,"model"),StringComparison.OrdinalIgnoreCase)&&V(x,"skin").Equals(V(server,"skin"),StringComparison.OrdinalIgnoreCase))??matches.FirstOrDefault();
+            if(match==null&&V(server,"mod")=="<untrusted>"&&choices!=null){var exact=choices.Where(x=>V(x,"model").Equals(V(server,"model"),StringComparison.OrdinalIgnoreCase)&&V(x,"skin").Equals(V(server,"skin"),StringComparison.OrdinalIgnoreCase)).ToList();if(exact.Count==1)match=exact[0];}
+            string id=V(server,"id");var entry=new Dictionary<string,object>(server);entry["name"]=match==null?id.Substring(id.LastIndexOf('.')+1):V(match,"name");entry["image"]=match==null?null:match["image"];
+            vehicleData.Add(entry);
+        }
+        vehicleData=vehicleData.OrderBy(x=>V(x,"mod")!="Grundspiel").ThenBy(x=>V(x,"name"),StringComparer.CurrentCultureIgnoreCase).ToList();vehiclePage=0;
     }
     void FillSkills(List<Dictionary<string,object>> data){
         string previous=fields["perk"].Text;
@@ -345,15 +390,16 @@ internal class EditorForm:Form {
         if(activePage!="Werkzeuge")return;
         int ticket=++vehicleGeneration;string query=vehicleSearch.Text.Trim().ToLowerInvariant();
         var filtered=vehicleData.Where(x=>query.Length==0||(V(x,"name")+" "+V(x,"id")+" "+V(x,"mod")).ToLowerInvariant().Contains(query)).ToList();
-        const int pageSize=40;int max=Math.Max(0,(filtered.Count-1)/pageSize);vehiclePage=Math.Max(0,Math.Min(max,vehiclePage));
-        var entries=filtered.Skip(vehiclePage*pageSize).Take(pageSize).ToList();vehicleCount.Text=filtered.Count+" · "+(vehiclePage+1)+"/"+(max+1);vehiclePrev.Enabled=vehiclePage>0;vehicleNext.Enabled=vehiclePage<max;
+        const int pageSize=20;int max=Math.Max(0,(filtered.Count-1)/pageSize);vehiclePage=Math.Max(0,Math.Min(max,vehiclePage));
+        var entries=filtered.Skip(vehiclePage*pageSize).Take(pageSize).ToList();vehicleCount.Text=vehicleLoading?Localization.T("Lade …"):!vehicleVerified?Localization.T("Serverliste fehlt"):filtered.Count+" · "+(vehiclePage+1)+"/"+(max+1);vehiclePrev.Enabled=vehicleVerified&&vehiclePage>0;vehicleNext.Enabled=vehicleVerified&&vehiclePage<max;
+        fields["vehicle"].Clear();if(vehicleSpawn!=null)vehicleSpawn.Enabled=false;
         vehicleList.BeginUpdate();vehicleList.Items.Clear();vehicleIcons.Images.Clear();
-        foreach(var entry in entries){var row=new ListViewItem(V(entry,"name"));row.Tag=entry;row.ToolTipText=V(entry,"id")+" · "+V(entry,"mod");vehicleList.Items.Add(row);}vehicleList.ShowItemToolTips=true;vehicleList.EndUpdate();
+        foreach(var entry in entries){var row=new ListViewItem(V(entry,"name"));row.Tag=entry;row.ToolTipText=V(entry,"id")+" · "+V(entry,"mod")+(entry["image"]==null?"\n"+Localization.T("Kein lokales Fahrzeugbild verfügbar."):"");vehicleList.Items.Add(row);}vehicleList.ShowItemToolTips=true;vehicleList.EndUpdate();
         for(int i=0;i<entries.Count;i++){
             if(IsDisposed||ticket!=vehicleGeneration)return;
-            using(var image=await CatalogIcon(entries[i])){
+            using(var image=await CatalogImage(entries[i],96,64)){
                 if(IsDisposed||ticket!=vehicleGeneration)return;
-                if(image!=null){using(var thumbnail=new Bitmap(48,48)){using(var g=Graphics.FromImage(thumbnail)){g.Clear(Color.FromArgb(214,221,227));g.DrawImageUnscaled(image,4,4);}vehicleIcons.Images.Add(thumbnail);}vehicleList.Items[i].ImageIndex=vehicleIcons.Images.Count-1;}
+                if(image!=null){using(var thumbnail=new Bitmap(96,64)){using(var g=Graphics.FromImage(thumbnail)){g.Clear(Color.FromArgb(214,221,227));g.DrawImageUnscaled(image,0,0);}vehicleIcons.Images.Add(thumbnail);}vehicleList.Items[i].ImageIndex=vehicleIcons.Images.Count-1;}
             }
         }
     }
@@ -435,7 +481,7 @@ internal class EditorForm:Form {
     async Task Start(){
         try{
             runtime=Path.Combine(Path.GetTempPath(),"ZomboidEditor-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(runtime);
-            await Task.Run(()=>{foreach(string file in new[]{"editor.js","catalog.js","index.html"})Launcher.Extract(file,Path.Combine(runtime,file),false);Launcher.Extract("node.exe.gz",Path.Combine(runtime,"node.exe"),true);});
+            await Task.Run(()=>{foreach(string file in new[]{"editor.js","catalog.js","vehicle-preview.js","index.html"})Launcher.Extract(file,Path.Combine(runtime,file),false);Launcher.Extract("node.exe.gz",Path.Combine(runtime,"node.exe"),true);});
             if(closing){Stop();return;}
             byte[] secret=new byte[32];using(var random=RandomNumberGenerator.Create())random.GetBytes(secret);token=String.Concat(secret.Select(b=>b.ToString("x2")));
             var info=new ProcessStartInfo(Path.Combine(runtime,"node.exe"),"editor.js --no-browser"){WorkingDirectory=runtime,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -472,14 +518,16 @@ internal class EditorForm:Form {
             if(new[]{"host","port","password"}.Any(key=>fields[key].Text!=Convert.ToString(values[key]))){await Task.Delay(1100);working=false;return;}
             status.Text=Localization.T("RCON antwortet");
             if(action=="players"){
+                serverConnected=true;
                 string selected=fields["player"].Text;
                 players.Items.Clear();
                 foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-")){string name=l.Trim().Substring(1).Trim();if(name.Length>0&&!players.Items.Contains(name))players.Items.Add(name);}
                 if(players.Items.Contains(selected))players.SelectedItem=selected;else fields["player"].Clear();
                 playerMetric.Text=players.Items.Count.ToString();RefreshToolPlayers();
             }
-        }catch(Exception e){if(!closing){status.Text=Localization.T("RCON-Fehler");Write(e.Message);}}
+        }catch(Exception e){if(!closing){status.Text=Localization.T("RCON-Fehler");Write(e.Message);if(action=="players"){serverConnected=false;vehicleVerified=false;serverVehicleRows.Clear();vehicleData.Clear();RenderVehicles();}}}
         await Task.Delay(1100);working=false;
+        if(!closing&&action=="players"&&serverConnected&&activePage=="Werkzeuge"&&!vehicleLoading)await LoadServerVehicles();
     }
     async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text=Localization.T("Katalog wird lokal geladen …");var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text,language=Appearance.Current.Language});generation++;catalogRevision++;foreach(var p in pages.Values)p.Dispose();pages.Clear();pageLru.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();BuildItemIndex();PopulateTools(r);string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
     internal static string V(Dictionary<string,object> item,string key){return Convert.ToString(item[key]);}
@@ -513,7 +561,8 @@ internal class EditorForm:Form {
             if(pages.TryGetValue(remove,out old)){bytes-=(long)old.Width*old.Height*4;pages.Remove(remove);old.Dispose();}
         }
     }
-    internal async Task<Bitmap> CatalogIcon(Dictionary<string,object> item){
+    internal Task<Bitmap> CatalogIcon(Dictionary<string,object> item){return CatalogImage(item,40,40);}
+    internal async Task<Bitmap> CatalogImage(Dictionary<string,object> item,int width,int height){
         if(item==null||!item.ContainsKey("image")||item["image"]==null||url==null)return null;
         var img=(Dictionary<string,object>)item["image"];int asset=Convert.ToInt32(img["asset"]),revision=catalogRevision;
         try{
@@ -527,12 +576,12 @@ internal class EditorForm:Form {
             TouchAtlas(asset);Bitmap atlas=pages[asset];
             Rectangle source=img.ContainsKey("w")?new Rectangle(Convert.ToInt32(img["x"]),Convert.ToInt32(img["y"]),Convert.ToInt32(img["w"]),Convert.ToInt32(img["h"])):new Rectangle(0,0,atlas.Width,atlas.Height);
             if(source.Width<=0||source.Height<=0)return null;
-            var icon=new Bitmap(40,40);
+            var icon=new Bitmap(width,height);
             using(var g=Graphics.FromImage(icon)){
                 g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-                float scale=Math.Min(38f/source.Width,38f/source.Height);
+                float scale=Math.Min((width-2f)/source.Width,(height-2f)/source.Height);
                 int w=Math.Max(1,(int)(source.Width*scale)),h=Math.Max(1,(int)(source.Height*scale));
-                g.DrawImage(atlas,new Rectangle((40-w)/2,(40-h)/2,w,h),source,GraphicsUnit.Pixel);
+                g.DrawImage(atlas,new Rectangle((width-w)/2,(height-h)/2,w,h),source,GraphicsUnit.Pixel);
             }
             return icon;
         }catch{return null;}

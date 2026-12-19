@@ -55,17 +55,19 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.16");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.17");
             if(parts.length!=5)return response(false,"Invalid request");
             long now=System.nanoTime(),previous=last.get();if((previous!=0&&now-previous<750_000_000L)||!last.compareAndSet(previous,now))return response(false,"Wait one second");
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
                         if(name.isEmpty()||name.length()>100||key.length()>120||value.length()>120)return response(false,"Invalid parameters");
             if(parts[1].equals("roster"))return response(true,offlineRoster(value));
+            if(parts[1].equals("vehicles"))return response(true,vehicleRegistry(value));
             if(name.startsWith("@"))return response(true,offlineExecute(Integer.parseInt(name.substring(1)),parts[1],key,value));
             Object player=null;
             for(Object p:list(stat(SERVER,"getPlayers")))if(name.equals(call(p,"getUsername"))){player=p;break;}
             if(player==null||Boolean.TRUE.equals(call(player,"isDead")))return response(false,"Player offline or dead");
             String operation=parts[1];
+            if(operation.equals("spawnVehicle"))return response(true,spawnVehicle(player,key));
             if(operation.equals("savePlayer")){queuePlayerSave(player);return response(true,"Player save queued");}
             boolean mutation=Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(operation);
             if(mutation&&stat(SERVER,"getConnectionFromPlayer",player)==null)return response(false,"Player connection unavailable");
@@ -89,6 +91,35 @@ public final class Bridge {
             if(items.size()>=2000)return;items.add(item);
             if(type("zombie.inventory.types.InventoryContainer").isInstance(item))collect(call(item,"getInventory"),items,depth+1);
         }
+    }
+    private static Object scriptManager()throws Exception{return field("zombie.scripting.ScriptManager","instance");}
+    private static boolean spawnableVehicle(Object script)throws Exception{
+        if(script==null)return false;
+        String id=identity(call(script,"getFullName"));if(!id.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))return false;
+        Object model=call(script,"getModel");return model!=null&&!identity(call(model,"getFile")).isEmpty();
+    }
+    private static String vehicleRegistry(String value)throws Exception{
+        int offset=bounded(value,0,1000000);Object manager=scriptManager(),fs=field("zombie.ZomboidFileSystem","instance");
+        TreeMap<String,Object> registered=new TreeMap<>();
+        for(Object script:list(call(manager,"getAllVehicleScripts")))if(spawnableVehicle(script))registered.put(identity(call(script,"getFullName")),script);
+        List<String> rows=new ArrayList<>();int index=0;
+        for(Map.Entry<String,Object> entry:registered.entrySet()){
+            if(index++<offset)continue;if(rows.size()>=100)break;
+            Object script=entry.getValue();String mod;
+            try{mod=identity(call(fs,"getModIdForFile",identity(call(script,"getFileName"))));if(mod.isEmpty())mod="Grundspiel";}catch(Exception e){mod="<untrusted>";}
+            String model=identity(call(call(script,"getModel"),"getFile")),skin="";
+            try{if(number(call(script,"getSkinCount"))>0){Object first=call(script,"getSkin",0);if(first!=null)skin=identity(first.getClass().getField("texture").get(first));}}catch(Exception ignored){}
+            rows.add(row(entry.getKey(),mod,model,skin));
+        }
+        return String.join("\n",rows);
+    }
+    private static String spawnVehicle(Object player,String id)throws Exception{
+        Object manager=scriptManager(),script=call(manager,"getVehicle",id);
+        if(!spawnableVehicle(script)||!id.equals(identity(call(script,"getFullName"))))throw new IllegalArgumentException("Vehicle is not registered on this server");
+        String username=identity(call(player,"getUsername"));if(username.isEmpty()||username.chars().anyMatch(c->Character.isISOControl(c)||c=='"'||c=='\\'))throw new IllegalArgumentException("Invalid player name");
+        String result=identity(stat(SERVER,"zleOriginalRcon","addvehicle \""+id+"\" \""+username+"\""));
+        if(!result.equals("Vehicle spawned"))throw new IllegalStateException(result.isEmpty()?"Vehicle spawn failed":result);
+        return result;
     }
     private static void queuePlayerSave(Object player)throws Exception{
         Object connection=stat(SERVER,"getConnectionFromPlayer",player);

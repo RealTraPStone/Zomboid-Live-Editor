@@ -119,6 +119,23 @@ function saveProfile(data) {
   finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
 }
 let busy = false, last = 0, catalogBusy = false, assets = [];
+let previewWorker=null,previewSequence=0;
+const previewJobs=new Map(),previewCache=new Map();
+function renderVehiclePreview(asset){
+  if(previewCache.has(asset)){const png=previewCache.get(asset);previewCache.delete(asset);previewCache.set(asset,png);return Promise.resolve(png);}
+  if(previewJobs.size>=32)return Promise.resolve(null);
+  if(!previewWorker){
+    const worker=new (require('node:worker_threads').Worker)(path.join(__dirname,'vehicle-preview.js'),{resourceLimits:{maxOldGenerationSizeMb:256}});previewWorker=worker;
+    worker.on('message',message=>{const job=previewJobs.get(message.id);if(!job)return;previewJobs.delete(message.id);clearTimeout(job.timer);if(message.error){job.resolve(null);return;}const png=Buffer.from(message.png);if(png.length<1024*1024){previewCache.set(job.asset,png);while(previewCache.size>100)previewCache.delete(previewCache.keys().next().value);job.resolve(png);}else job.resolve(null);});
+    const stop=()=>{if(previewWorker!==worker)return;previewWorker=null;for(const job of previewJobs.values()){clearTimeout(job.timer);job.resolve(null);}previewJobs.clear();};
+    worker.on('error',stop);worker.on('exit',stop);
+  }
+  return new Promise(resolve=>{
+    const id=++previewSequence;
+    const timer=setTimeout(()=>{if(previewWorker){previewWorker.terminate();}for(const job of previewJobs.values()){clearTimeout(job.timer);job.resolve(null);}previewJobs.clear();previewWorker=null;},8000);
+    previewJobs.set(id,{resolve,timer,asset});previewWorker.postMessage({id,descriptor:asset.preview});
+  });
+}
 const page = nativeMode ? '' : fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
 async function readJson(req) {
   const chunks=[]; let size=0;
@@ -156,6 +173,8 @@ const server = http.createServer(async (req,res) => {
     if(req.headers['x-editor-token']!==token && (nativeMode||assetUrl.searchParams.get('token')!==token))return send(403,{error:'Zugriff verweigert.'});
     const asset=assets[Number(assetUrl.pathname.split('/')[2])];
     if(!asset)return send(404,{error:'Icon fehlt.'});
+    if(asset.preview){try{const png=await renderVehiclePreview(asset);if(png){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(png);}}catch{/* Use the locally available vehicle diagram or skin. */}}
+    if(!asset.file)return send(404,{error:'Icon fehlt.'});
     res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});
     const options=asset.length?{start:asset.offset,end:asset.offset+asset.length-1}:{};
     const stream=fs.createReadStream(asset.file,options);
@@ -179,6 +198,7 @@ const server = http.createServer(async (req,res) => {
         worker.once('exit',()=>{clearTimeout(timer);reject(Error('Katalogprozess beendet.'));});
       });
       assets=result.assets;
+      previewCache.clear();
       send(200,{items:result.items,mods:result.mods,game:result.game,errors:result.errors,skills:result.skills,vehicles:result.vehicles,regions:result.regions});
     }catch(e){send(400,{error:e.message})}
     finally{catalogBusy=false}

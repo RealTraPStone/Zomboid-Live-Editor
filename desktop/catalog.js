@@ -48,6 +48,19 @@ function parseItems(source, translations, mod) {
   return items;
 }
 function sourceClean(s){return s.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/[^\r\n]*/g,'')}
+function vehicleDefinitions(source){
+ const text=sourceClean(source),results=[];let depth=0,module='',moduleDepth=0,current=null;
+ for(const m of text.matchAll(/\b(module|template\s+vehicle|vehicle|model)\s+([\w-]+)\s*\{|[{}]/g)){
+   if(m[1]==='module'){module=m[2];moduleDepth=++depth;}
+   else if(m[1]){depth++;if(module&&depth===moduleDepth+1)current={kind:m[1].replace(/\s+/g,' '),id:module+'.'+m[2],name:m[2],depth,start:m.index+m[0].length};}
+   else if(m[0]==='{')depth++;
+   else {if(current&&current.depth===depth){results.push({...current,body:text.slice(current.start,m.index)});current=null;}if(depth===moduleDepth){module='';moduleDepth=0;}depth--;}
+ }
+ return results;
+}
+function scriptValue(body,key){const m=new RegExp('(?:^|[\\n,])\\s*'+key+'\\s*=\\s*([^,\\r\\n}]+)','i').exec(body||'');return m?m[1].trim().replace(/^"|"$/g,''):'';}
+function firstBlock(body,name){const m=new RegExp('(?:^|\\n)\\s*'+name+'(?:\\s+[\\w-]+)?\\s*\\{','i').exec(body||'');if(!m)return '';let depth=1,start=m.index+m[0].length;for(let i=start;i<body.length;i++){if(body[i]==='{')depth++;else if(body[i]==='}'&&--depth===0)return body.slice(start,i);}return '';}
+function namedBlocks(body,type){const result=[];for(const m of body.matchAll(new RegExp('\\b'+type+'\\s+([\\w*-]+)\\s*\\{','g'))){let depth=1,start=m.index+m[0].length;for(let i=start;i<body.length;i++){if(body[i]==='{')depth++;else if(body[i]==='}'&&--depth===0){result.push({name:m[1],body:body.slice(start,i)});break;}}}return result;}
 function translations(media,language) {
  const result={};
  for(const lang of language==='en'?['EN']:['EN','DE']){
@@ -61,28 +74,76 @@ function scan(extra,version='42.99',language='de') {
  const {game,roots}=discover(extra);
  const items=new Map(), icons=new Map(), assets=[], mods=[], seen=new Set(), errors=[], vehicles=new Map(), regions=new Map(), vehicleAssets=new Map();
  const mainMedia=game?path.join(game,"media"):null;
- const vehicleOverlays=new Map();
+ const vehicleOverlays=new Map(), vehicleTemplates=new Map(), modelDefs=new Map(), vehicleMedia=new Map(), vehicleNames=new Map();
  const versionParts=v=>v.split('.').map(Number);
  function compare(a,b){const x=versionParts(a),y=versionParts(b);for(let n=0;n<Math.max(x.length,y.length);n++){const diff=(x[n]||0)-(y[n]||0);if(diff)return diff}return 0}
  function uiTranslations(media) {
    const result={};
    for(const lang of language==='en'?['EN']:['EN','DE']){
      try{Object.assign(result,JSON.parse(read(path.join(media,'lua','shared','Translate',lang,'IG_UI.json'))))}catch{}
+     for(const m of read(path.join(media,'lua','shared','Translate',lang,'IG_UI_'+lang+'.txt')).matchAll(/\b(IGUI_VehicleName[\w.-]+)\s*=\s*"([^"]*)"/g))result[m[1]]=m[2];
    }
    return result;
  }
- function vehicleIcon(id) {
-   if(!mainMedia)return null;
-   let prefix=vehicleOverlays.get(id);
-   if(!prefix){
-     const n=id.toLowerCase();
-     prefix=n.includes('horse')&&n.includes('trailer')?'horsetrailer_':n.includes('livestock')?'livestocktrailer_':n.includes('advertising')?'advertisingtrailer_':n.includes('trailer')?'utilitytrailer_':n.includes('pickup')||n.includes('truck')?'truck_':n.includes('van')?'van_':n.includes('offroad')?'offroad_':n.includes('suv')?'suv_':n.includes('stationwagon')?'stationwagon_':n.includes('sports')||n.includes('luxury')?'sportscar_':n.includes('race')?'racecar_':n.includes('small')?'smallcar_':'4door_';
+ const qualified=(id,context)=>id.includes('.')?id:context.split('.')[0]+'.'+id;
+ const lookup=(map,mod,id)=>map.get(mod+'\u0000'+id)||map.get('Grundspiel\u0000'+id);
+ function resolveVehicle(def,seen=new Set()){
+   if(!def||seen.size>24||seen.has(def))return {model:'',skin:'',wheels:{},parts:{}};seen.add(def);
+   let result={model:'',skin:'',wheels:{},parts:{}};
+   for(const m of def.body.matchAll(/(?:^|[\n,])\s*template!?\s*=\s*([^,\r\n}]+)/g)){
+     const name=m[1].trim().split('/')[0],parent=lookup(vehicleTemplates,def.mod,qualified(name,def.id));
+     const inherited=resolveVehicle(parent,seen);if(inherited.model)result.model=inherited.model;if(inherited.skin)result.skin=inherited.skin;Object.assign(result.wheels,inherited.wheels);Object.assign(result.parts,inherited.parts);
    }
-   if(!/^[a-zA-Z0-9_]+$/.test(prefix))return null;
-   const file=path.join(mainMedia,'ui','vehicles','mechanic overlay',prefix+'base.png');
-   if(!fs.existsSync(file))return null;
-   if(!vehicleAssets.has(file))vehicleAssets.set(file,assets.push({file})-1);
-   return {asset:vehicleAssets.get(file)};
+   result.model=scriptValue(firstBlock(def.body,'model'),'file')||result.model;
+   result.skin=scriptValue(firstBlock(def.body,'skin'),'texture')||result.skin;
+   for(const m of def.body.matchAll(/\bwheel\s+([\w-]+)\s*\{([^{}]*)\}/g)){
+     const offset=scriptValue(m[2],'offset').split(/\s+/).map(v=>Number(v.replace(/f$/i,''))),radius=Number(scriptValue(m[2],'radius').replace(/f$/i,'')),width=Number(scriptValue(m[2],'width').replace(/f$/i,''));
+     if(offset.length===3&&offset.every(Number.isFinite)&&radius>0&&width>0)result.wheels[m[1]]={offset,radius,width};
+   }
+   for(const part of namedBlocks(def.body,'part'))if(/^(?:Door(?:Front|Rear)|EngineDoor|TrunkDoor|Windshield|Window(?:Front|Rear)|GloveBox|TireFrontLeft)/i.test(part.name)){
+     const models=namedBlocks(part.body,'model'),selected=part.name==='GloveBox'?models.slice(0,4):models.slice(0,1);
+     for(const m of selected){const file=scriptValue(m.body,'file'),offset=scriptValue(m.body,'offset'),rotate=scriptValue(m.body,'rotate');if(file&&(!offset||offset.split(/\s+/).every(v=>Number(v)===0))&&(!rotate||rotate.split(/\s+/).every(v=>Number(v)===0)))result.parts[part.name+'/'+m.name]=qualified(file,def.id);}
+   }
+   return result;
+ }
+ function mediaResource(mod,folder,name,ext){
+   if(!name||!/^[a-zA-Z0-9_ .\-/]+$/.test(name)||name.startsWith('/')||name.split('/').includes('..'))return null;
+   const roots=[...(vehicleMedia.get(mod)||[])].reverse();if(mod!=='Grundspiel'&&mainMedia)roots.push(mainMedia);
+   for(const root of roots){const file=path.join(root,folder,name.endsWith(ext)?name:name+ext);if(fs.existsSync(file)&&fs.statSync(file).isFile())return file;}
+   if(mod!=='Grundspiel'){
+     const matches=new Set();for(const [other,roots] of vehicleMedia)if(other!==mod&&other!=='Grundspiel')for(const root of roots){const file=path.join(root,folder,name.endsWith(ext)?name:name+ext);if(fs.existsSync(file)&&fs.statSync(file).isFile())matches.add(file);}
+     if(matches.size===1)return [...matches][0];
+   }
+   return null;
+ }
+ function vehiclePicture(def,appearance){
+   const modelName=qualified(appearance.model,def.id),model=lookup(modelDefs,def.mod,modelName);
+   const mesh=model?scriptValue(model.body,'mesh'):'';const [meshName,meshPart='']=mesh.split('|');
+   const texture=mediaResource(def.mod,'textures',appearance.skin||scriptValue(model?.body,'texture'),'.png');
+   const meshFile=mediaResource(model?.mod||def.mod,'models_X',meshName,'.fbx')||mediaResource(model?.mod||def.mod,'models',path.basename(meshName||''),'.txt');
+   const prefix=vehicleOverlays.get(def.mod+'\u0000'+def.id)||vehicleOverlays.get('Grundspiel\u0000'+def.id);
+   const overlay=prefix&&/^[a-zA-Z0-9_]+$/.test(prefix)?mediaResource(def.mod,path.join('ui','vehicles','mechanic overlay'),prefix+'base','.png'):null;
+   const specificOverlay=def.mod!=='Grundspiel'&&overlay&&vehicleOverlays.has(def.mod+'\u0000'+def.id);
+   const fallback=overlay||texture;
+   const modelScale=Number(scriptValue(model?.body,'scale'))||1;
+   const wheelModel=lookup(modelDefs,def.mod,Object.entries(appearance.parts).find(([name])=>name.startsWith('TireFrontLeft/'))?.[1]||'');
+   const [wheelMesh,wheelPart='']=scriptValue(wheelModel?.body,'mesh').split('|');
+   const actualWheel=wheelModel&&wheelMesh?mediaResource(wheelModel.mod,'models_X',wheelMesh,'.fbx'):null;
+   const wheelFile=actualWheel||mediaResource('Grundspiel','models','Vehicles_Wheel','.txt');
+   const wheelTexture=actualWheel?mediaResource(wheelModel.mod,'textures',scriptValue(wheelModel.body,'texture'),'.png'):mediaResource('Grundspiel','textures','Vehicles/vehicle_wheel','.png');
+   const parts=[];
+   if(meshPart&&meshFile)for(const modelId of Object.values(appearance.parts)){
+     const part=lookup(modelDefs,def.mod,modelId);if(!part)continue;
+     const [partMesh,partName='']=scriptValue(part.body,'mesh').split('|');
+     if(partName&&partName!==meshPart&&partMesh.toLowerCase()===meshName.toLowerCase()&&!parts.some(p=>p.meshPart===partName)){
+       parts.push({meshPart:partName,textureFile:mediaResource(part.mod,'textures',scriptValue(part.body,'texture'),'.png')||texture});
+     }
+   }
+   const preview=meshFile&&texture&&!(meshPart&&specificOverlay&&parts.length<2)?{meshFile,meshPart,textureFile:texture,parts:parts.slice(0,20),modelScale,wheels:wheelFile&&wheelTexture?Object.values(appearance.wheels):[],wheelFile,wheelTexture,wheelPart:actualWheel?wheelPart:''}:null;
+   if(!preview&&!fallback)return null;
+   const key=preview?JSON.stringify(preview):fallback;
+   if(!vehicleAssets.has(key))vehicleAssets.set(key,assets.push(preview?{preview,file:fallback}:{file:fallback})-1);
+   return {asset:vehicleAssets.get(key),kind:preview?'model':overlay?'diagram':'skin'};
  }
  function getRegions(media,mod) {
    for(const folder of dirs(path.join(media,'maps'))){
@@ -100,24 +161,26 @@ function scan(extra,version='42.99',language='de') {
      }
    }
  }
- function parseVehicles(source,translated,mod) {
-   let module='';
-   for(const match of sourceClean(source).matchAll(/^\s*(module|vehicle)\s+([\w-]+)\s*\{/gm)){
-     if(match[1]==='module'){module=match[2];continue;}
-     if(!module)continue;
-     const id=module+'.'+match[2];
-     vehicles.set(mod+'\u0000'+id,{id,name:translated['IGUI_VehicleName'+match[2]]||match[2],mod});
-   }
- }
  function addMedia(media,mod,iconMap) {
    const ui=uiTranslations(media);
-   const overlays=read(path.join(media,'lua','client','Vehicles','ISUI','ISCarMechanicsOverlay.lua'));
-   for(const m of overlays.matchAll(/CarList\s*\[\s*["']([^"']+)["']\s*\]\s*=\s*\{[^}]*?imgPrefix\s*=\s*["']([^"']+)["']/g))vehicleOverlays.set(m[1],m[2]);
+   if(!vehicleMedia.has(mod))vehicleMedia.set(mod,[]);vehicleMedia.get(mod).push(media);
+   vehicleNames.set(mod,{...(vehicleNames.get(mod)||{}),...ui});
+   for(const file of files(path.join(media,'lua','client'),'.lua').filter(f=>/mech.*overlay/i.test(path.basename(f)))){
+     const overlays=read(file);
+     for(const m of overlays.matchAll(/CarList\s*\[\s*["']([^"']+)["']\s*\]\s*=\s*\{[^}]*?imgPrefix\s*=\s*["']([^"']+)["']/g))vehicleOverlays.set(mod+'\u0000'+m[1],m[2]);
+     for(const m of overlays.matchAll(/\[\s*["']([\w.-]+\.[\w.-]+)["']\s*\]\s*=\s*["']([\w-]+_)["']/g))vehicleOverlays.set(mod+'\u0000'+m[1],m[2]);
+     for(const m of overlays.matchAll(/CarList\s*\[\s*["']([^"']+)["']\s*\]\s*=\s*(?:ISCarMechanicsOverlay\.)?CarList\s*\[\s*["']([^"']+)["']\s*\]/g)){const prefix=vehicleOverlays.get(mod+'\u0000'+m[2]);if(prefix)vehicleOverlays.set(mod+'\u0000'+m[1],prefix);}
+   }
    getRegions(media,mod);
    const translated=translations(media,language);
    for(const file of files(path.join(media,'scripts'),'.txt')){
       const raw=read(file);
-      if(/\bvehicle\s+[\w-]+\s*\{/.test(raw))parseVehicles(raw,ui,mod);
+      if(/\b(?:vehicle|model)\s+[\w-]+\s*\{/.test(raw))for(const def of vehicleDefinitions(raw)){
+        const key=mod+'\u0000'+def.id,entry={...def,mod};
+        if(def.kind==='vehicle')vehicles.set(key,entry);
+        else if(def.kind==='template vehicle')vehicleTemplates.set(key,entry);
+        else if(def.kind==='model')modelDefs.set(key,entry);
+      }
       if(!/\bitem\s+[\w-]+\s*\{/.test(raw))continue;
       for(const item of parseItems(raw,translated,mod))items.set(mod+"\u0000"+item.id,item);
    }
@@ -179,7 +242,10 @@ function scan(extra,version='42.99',language='de') {
  const skillIds=['Cooking','Fitness','Strength','Blunt','Axe','Lightfoot','Nimble','Sprinting','Sneak','Woodwork','Aiming','Reloading','Farming','Fishing','Trapping','PlantScavenging','Doctor','Electricity','Blacksmith','MetalWelding','Melting','Mechanics','Spear','Maintenance','SmallBlade','LongBlade','SmallBlunt','Tailoring','Tracking','Husbandry','FlintKnapping','Masonry','Pottery','Carving','Butchering','Glassmaking'];
  const aliases={Woodwork:'Carpentry',PlantScavenging:'Foraging',Lightfoot:'Lightfooted',Sneak:'Sneaking'};
  const skills=skillIds.map(id=>({id,name:translated['IGUI_perks_'+(aliases[id]||id)]||id})).sort((a,b)=>a.name.localeCompare(b.name,language));
- const vehicleList=[...vehicles.values()].map(v=>({...v,image:vehicleIcon(v.id)})).sort((a,b)=>a.name.localeCompare(b.name,language));
+ const vehicleList=[...vehicles.values()].map(v=>{
+   const appearance=resolveVehicle(v),name=(vehicleNames.get(v.mod)||{})['IGUI_VehicleName'+v.name]||v.name;
+   return {id:v.id,name,mod:v.mod,model:appearance.model,skin:appearance.skin,image:vehiclePicture(v,appearance)};
+ }).sort((a,b)=>a.name.localeCompare(b.name,language));
  const regionList=[...regions.values()].sort((a,b)=>a.name.localeCompare(b.name,language));
  return {items:result,assets,mods:[...new Set(mods)],game,errors,skills,vehicles:vehicleList,regions:regionList};
 }
@@ -192,7 +258,7 @@ function gameInfo() {
  return {buildId,version,game};
 }
 if(parentPort)parentPort.postMessage(scan(workerData.extra,workerData.version,workerData.language));
-module.exports={scan,parseItems,gameInfo};
+module.exports={scan,parseItems,vehicleDefinitions,gameInfo};
 
 
 
