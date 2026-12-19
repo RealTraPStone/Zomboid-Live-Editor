@@ -78,6 +78,7 @@ function build(a) {
       if (!/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(a.perk || '')) throw new Error('Skill-ID ungültig.');
       return 'addxp ' + quoted(a.player,'Spieler') + ' ' + a.perk + '=' + integer(a.amount,1,10000);
     case 'teleport': return 'teleportplayer ' + quoted(a.player,'Spieler') + ' ' + quoted(a.target,'Zielspieler');
+    case 'teleportCoords': return 'teleportto ' + quoted(a.player,'Spieler') + ' ' + integer(a.x,-1000000,1000000) + ',' + integer(a.y,-1000000,1000000) + ',' + integer(a.z,-32,32);
     case 'vehicle': return 'addvehicle ' + quoted(identifier(a.vehicle),'Fahrzeug') + ' ' + quoted(a.player,'Spieler');
     case 'save': return 'save';
     case 'console':
@@ -158,7 +159,7 @@ const server = http.createServer(async (req,res) => {
       const worker=new (require('node:worker_threads').Worker)(path.join(__dirname,'catalog.js'),{workerData:data});
       const result=await new Promise((resolve,reject)=>{worker.once('message',resolve);worker.once('error',reject);worker.once('exit',code=>{if(code!==0)reject(Error('Katalogprozess beendet.'))})});
       assets=result.assets;
-      send(200,{items:result.items,mods:result.mods,game:result.game,errors:result.errors});
+      send(200,{items:result.items,mods:result.mods,game:result.game,errors:result.errors,skills:result.skills,vehicles:result.vehicles,regions:result.regions});
     }catch(e){send(400,{error:e.message})}
     finally{catalogBusy=false}
     return;
@@ -185,6 +186,7 @@ if (require.main === module) server.listen(0,'127.0.0.1',() => {
   if (!process.argv.includes('--no-browser')) require('node:child_process').spawn('cmd.exe',['/c','start','',url],{windowsHide:true,stdio:'ignore'}).unref();
 });
 module.exports = {execute,packet,build};
+
 
 
 

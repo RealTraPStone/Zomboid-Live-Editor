@@ -44,7 +44,7 @@ internal class EditorForm:Form {
     readonly Dictionary<string,TextBox> fields=new Dictionary<string,TextBox>();
     readonly Dictionary<int,Bitmap> pages=new Dictionary<int,Bitmap>();
     readonly LinkedList<int> pageLru=new LinkedList<int>();
-    readonly System.Windows.Forms.Timer catalogSearchTimer=new System.Windows.Forms.Timer(){Interval=220},gameUpdateTimer=new System.Windows.Forms.Timer(){Interval=600000};
+    readonly System.Windows.Forms.Timer catalogSearchTimer=new System.Windows.Forms.Timer(){Interval=220},vehicleSearchTimer=new System.Windows.Forms.Timer(){Interval=220},gameUpdateTimer=new System.Windows.Forms.Timer(){Interval=600000};
     readonly Label localGameStatus=new Label();
     string lastGameBuild="";bool gameChecking;int catalogRevision;
     Dictionary<string,List<Dictionary<string,object>>> itemIndex=new Dictionary<string,List<Dictionary<string,object>>>(StringComparer.OrdinalIgnoreCase);
@@ -53,6 +53,17 @@ internal class EditorForm:Form {
     CatalogTile selectedTile;
     readonly ImageList icons=new ImageList(){ImageSize=new Size(40,40),ColorDepth=ColorDepth.Depth32Bit};
     readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
+    readonly FlowLayoutPanel toolPlayers=new FlowLayoutPanel(){Dock=DockStyle.Fill,AutoScroll=true,WrapContents=true,Tag="surface"};
+    readonly FlowLayoutPanel teleportPlayers=new FlowLayoutPanel(){Width=245,Height=132,AutoScroll=true,WrapContents=true,Tag="surface"};
+    readonly ListBox skillList=new ListBox(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None};
+    readonly ComboBox regionSelect=new ComboBox(){Width=240,DropDownStyle=ComboBoxStyle.DropDownList};
+    readonly Label toolSelection=new Label(),regionCoordinates=new Label(),vehicleCount=new Label();
+    readonly ListView vehicleList=new ListView(){Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,MultiSelect=false,HideSelection=false};
+    readonly ImageList vehicleIcons=new ImageList(){ImageSize=new Size(48,48),ColorDepth=ColorDepth.Depth32Bit};
+    readonly TextBox vehicleSearch=new TextBox(){Width=210};
+    readonly Button vehiclePrev=new Button(),vehicleNext=new Button();
+    List<Dictionary<string,object>> skillData=new List<Dictionary<string,object>>(),vehicleData=new List<Dictionary<string,object>>(),regionData=new List<Dictionary<string,object>>();
+    int vehiclePage,vehicleGeneration;
     readonly ListBox players=new ListBox();
     readonly TextBox log=new TextBox();
     readonly Label status=new Label(), count=new Label(),pageTitle=new Label(),pageDescription=new Label(),playerMetric=new Label(),catalogMetric=new Label(),modMetric=new Label(),selectedPreview=new Label();
@@ -101,8 +112,8 @@ internal class EditorForm:Form {
         screenHost.Dock=DockStyle.Fill;screenHost.Tag="background";screenHost.Margin=new Padding(0);main.Controls.Add(screenHost,0,1);shell.Controls.Add(main,1,0);Controls.Add(shell);
         CreateOverview();CreatePlayers();CreateCatalog();CreateTools();CreateConsole();CreateSettings();
         string initial=screens.ContainsKey(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";
-        catalogSearchTimer.Tick+=(sender,e)=>{catalogSearchTimer.Stop();currentPage=0;RenderCatalog();};gameUpdateTimer.Tick+=async(sender,e)=>await CheckGameFiles(false);ShowScreen(initial);ApplyAppearance();RenderCatalog();
-        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>{catalogSearchTimer.Stop();gameUpdateTimer.Stop();Stop();};ResumeLayout(true);
+        catalogSearchTimer.Tick+=(sender,e)=>{catalogSearchTimer.Stop();currentPage=0;RenderCatalog();};vehicleSearchTimer.Tick+=(sender,e)=>{vehicleSearchTimer.Stop();vehiclePage=0;RenderVehicles();};gameUpdateTimer.Tick+=async(sender,e)=>await CheckGameFiles(false);ShowScreen(initial);ApplyAppearance();RenderCatalog();
+        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>{catalogSearchTimer.Stop();vehicleSearchTimer.Stop();gameUpdateTimer.Stop();Stop();};ResumeLayout(true);
     }
     Panel NewScreen(string name,string description){
         var screen=new Panel(){Dock=DockStyle.Fill,Tag="background",Visible=false,Margin=new Padding(0)};
@@ -111,7 +122,7 @@ internal class EditorForm:Form {
     void ShowScreen(string name){
         if(!screens.ContainsKey(name))return;
         activePage=name;foreach(var entry in screens)entry.Value.Visible=entry.Key==name;
-        screens[name].BringToFront();pageTitle.Text=Localization.T(name);pageDescription.Text=Localization.T(descriptions[name]);if(name=="Item-Katalog"&&fields.ContainsKey("search"))RenderCatalog();
+        screens[name].BringToFront();pageTitle.Text=Localization.T(name);pageDescription.Text=Localization.T(descriptions[name]);if(name=="Item-Katalog"&&fields.ContainsKey("search"))RenderCatalog();if(name=="Werkzeuge"&&fields.ContainsKey("perk")){RefreshToolPlayers();RenderVehicles();}
         foreach(var entry in navigation){entry.Value.Tag=entry.Key==name?"nav-active":"nav";Appearance.Apply(entry.Value);}
     }
     TableLayoutPanel Grid(int cols,int rows,string role="background"){
@@ -231,12 +242,118 @@ internal class EditorForm:Form {
     }
     void CreateTools(){
         var screen=NewScreen("Werkzeuge","XP, Teleportation und Fahrzeuge über RCON");
-        var grid=Grid(1,2);grid.RowStyles.Add(new RowStyle(SizeType.Absolute,118));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));screen.Controls.Add(grid);
-        var selected=Card();grid.Controls.Add(selected,0,0);var target=Stack(selected);target.AutoScroll=false;MirrorPlayer(target,340);
-        var cards=Grid(3,1);for(int i=0;i<3;i++)cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));grid.Controls.Add(cards,0,1);
-        var card=Card();cards.Controls.Add(card,0,0);var a=Stack(card);Heading(a,"Fähigkeiten");Field(a,"perk","Skill-ID","Woodwork",240);Field(a,"amount","XP","100",240);Action(a,"XP vergeben",async()=>await Run("xp"),240,true);
-        card=Card();cards.Controls.Add(card,1,0);a=Stack(card);Heading(a,"Teleportieren");Field(a,"target","Zielspieler","",240);Action(a,"Teleportieren",async()=>{if(Confirm("Spieler teleportieren?"))await Run("teleport");},240,true);
-        card=Card();cards.Controls.Add(card,2,0);a=Stack(card);Heading(a,"Fahrzeuge");Field(a,"vehicle","Fahrzeug-ID","Base.VanAmbulance",240);Action(a,"Fahrzeug spawnen",async()=>{if(Confirm("Fahrzeug erzeugen?"))await Run("vehicle");},240,true);
+        var grid=Grid(1,2);grid.RowStyles.Add(new RowStyle(SizeType.Absolute,160));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));screen.Controls.Add(grid);
+        var selected=Card();grid.Controls.Add(selected,0,0);
+        var selector=Grid(1,2,"surface");selector.RowStyles.Add(new RowStyle(SizeType.Absolute,50));selector.RowStyles.Add(new RowStyle(SizeType.Percent,100));selected.Controls.Add(selector);
+        var header=Row();header.Controls.Add(LabelFor("Spieler auswählen","heading"));Action(header,"Aktualisieren",async()=>await Run("players"),140);
+        toolSelection.Text="Kein Spieler ausgewählt";toolSelection.Tag="accent";toolSelection.AutoSize=true;toolSelection.Margin=new Padding(8,12,3,0);header.Controls.Add(toolSelection);selector.Controls.Add(header,0,0);selector.Controls.Add(toolPlayers,0,1);
+        fields["player"].TextChanged+=(s,e)=>{RefreshToolPlayers();};
+        var cards=Grid(3,1);cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,32));cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,34));cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,34));grid.Controls.Add(cards,0,1);
+        fields["perk"]=new TextBox(){Text=""};fields["target"]=new TextBox();fields["vehicle"]=new TextBox();fields["x"]=new TextBox();fields["y"]=new TextBox();fields["z"]=new TextBox();
+        var card=Card();cards.Controls.Add(card,0,0);
+        var skillPanel=Grid(1,4,"surface");skillPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,48));skillPanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));skillPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,100));skillPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,52));card.Controls.Add(skillPanel);
+        var skillHeader=Row();skillHeader.Controls.Add(LabelFor("Fähigkeiten","heading"));skillPanel.Controls.Add(skillHeader,0,0);
+        skillList.DisplayMember="Name";skillList.SelectedIndexChanged+=(s,e)=>{var choice=skillList.SelectedItem as ToolChoice;fields["perk"].Text=choice==null?"":choice.Id;};skillPanel.Controls.Add(skillList,0,1);
+        var xp=Row();xp.WrapContents=true;xp.Controls.Add(LabelFor("XP"));FieldInline(xp,"amount","100",95);Action(xp,"XP vergeben",async()=>await RunTool("xp"),130,true);skillPanel.Controls.Add(xp,0,2);
+        var registry=Row();Action(registry,"Server-Skills laden",LoadServerSkills,190);skillPanel.Controls.Add(registry,0,3);
+        card=Card();cards.Controls.Add(card,1,0);var a=Stack(card);Heading(a,"Teleportieren");Heading(a,"Zum Spieler");
+        a.Controls.Add(teleportPlayers);
+        Heading(a,"Zur Region");regionSelect.DisplayMember="Name";a.Controls.Add(regionSelect);
+        regionCoordinates.Tag="muted";regionCoordinates.AutoSize=true;a.Controls.Add(regionCoordinates);
+        regionSelect.SelectedIndexChanged+=(s,e)=>{
+            var choice=regionSelect.SelectedItem as ToolChoice;
+            if(choice==null){fields["x"].Clear();fields["y"].Clear();fields["z"].Clear();regionCoordinates.Text="";return;}
+            fields["x"].Text=V(choice.Data,"x");fields["y"].Text=V(choice.Data,"y");fields["z"].Text=V(choice.Data,"z");
+            regionCoordinates.Text=fields["x"].Text+", "+fields["y"].Text+", "+fields["z"].Text;
+        };
+        Action(a,"Zur Region teleportieren",async()=>{if(regionSelect.SelectedItem==null){MessageBox.Show(Localization.T("Bitte eine Region auswählen."),Text);return;}if(Confirm("Spieler teleportieren?"))await RunTool("teleportCoords");},240,true);
+        Note(a,"Die Regionen verwenden Spawnpunkte aus den installierten Karten.",240);
+        card=Card();cards.Controls.Add(card,2,0);
+        var vp=Grid(1,5,"surface");vp.RowStyles.Add(new RowStyle(SizeType.Absolute,43));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,48));vp.RowStyles.Add(new RowStyle(SizeType.Percent,100));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,52));vp.RowStyles.Add(new RowStyle(SizeType.Absolute,52));card.Controls.Add(vp);
+        var vh=Row();vh.Controls.Add(LabelFor("Fahrzeuge","heading"));vp.Controls.Add(vh,0,0);
+        var sr=Row();vehicleSearch.Dock=DockStyle.Fill;vehicleSearch.Margin=new Padding(0,4,0,4);sr.Controls.Add(vehicleSearch);sr.Layout+=(s,e)=>{int width=Math.Max(90,sr.ClientSize.Width-10);if(vehicleSearch.Width!=width)vehicleSearch.Width=width;};vehicleSearch.TextChanged+=(s,e)=>{vehicleSearchTimer.Stop();vehicleSearchTimer.Start();};vp.Controls.Add(sr,0,1);
+        vehicleList.SmallImageList=vehicleIcons;vehicleList.Columns.Add("Fahrzeug",200);vehicleList.SelectedIndexChanged+=(s,e)=>{
+            var entry=vehicleList.SelectedItems.Count>0?vehicleList.SelectedItems[0].Tag as Dictionary<string,object>:null;
+            fields["vehicle"].Text=entry==null?"":V(entry,"id");
+        };vp.Controls.Add(vehicleList,0,2);
+        var paging=Row();StyleButton(vehiclePrev,"‹",42);StyleButton(vehicleNext,"›",42);vehiclePrev.Click+=(s,e)=>{vehiclePage--;RenderVehicles();};vehicleNext.Click+=(s,e)=>{vehiclePage++;RenderVehicles();};paging.Controls.Add(vehiclePrev);paging.Controls.Add(vehicleNext);vehicleCount.AutoSize=true;vehicleCount.Tag="muted";vehicleCount.Margin=new Padding(3,13,0,0);paging.Controls.Add(vehicleCount);vp.Controls.Add(paging,0,3);
+        var spawn=Row();Action(spawn,"Fahrzeug spawnen",async()=>{if(Confirm("Fahrzeug erzeugen?"))await RunTool("vehicle");},190,true);vp.Controls.Add(spawn,0,4);
+    }
+    sealed class ToolChoice{
+        public string Id{get;set;}public string Name{get;set;}public Dictionary<string,object> Data{get;set;}
+        public override string ToString(){return Name;}
+    }
+    async Task RunTool(string action){
+        if(String.IsNullOrWhiteSpace(fields["player"].Text)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}
+        if(action=="xp"&&String.IsNullOrWhiteSpace(fields["perk"].Text)){MessageBox.Show(Localization.T("Bitte eine Fähigkeit auswählen."),Text);return;}
+        if(action=="vehicle"&&String.IsNullOrWhiteSpace(fields["vehicle"].Text)){MessageBox.Show(Localization.T("Bitte ein Fahrzeug auswählen."),Text);return;}
+        await Run(action);
+    }
+    void RefreshToolPlayers(){
+        if(!fields.ContainsKey("player")||!fields.ContainsKey("target"))return;
+        string selected=fields["player"].Text;
+        toolSelection.Text=String.IsNullOrEmpty(selected)?Localization.T("Kein Spieler ausgewählt"):selected;
+        toolPlayers.SuspendLayout();while(toolPlayers.Controls.Count>0)toolPlayers.Controls[0].Dispose();
+        teleportPlayers.SuspendLayout();while(teleportPlayers.Controls.Count>0)teleportPlayers.Controls[0].Dispose();
+        foreach(string name in players.Items.Cast<object>().Select(x=>x.ToString()).Distinct(StringComparer.OrdinalIgnoreCase)){
+            var button=new Button(){Name="PlayerChoice"};StyleButton(button,name,Math.Max(84,TextRenderer.MeasureText(name,Font).Width+30),name==selected);button.Click+=(s,e)=>{fields["player"].Text=name;};toolPlayers.Controls.Add(button);Appearance.Apply(button);
+            if(name==selected)continue;
+            var target=new Button(){Name="PlayerChoice"};StyleButton(target,name,Math.Max(84,TextRenderer.MeasureText(name,Font).Width+30));
+            target.Click+=async(s,e)=>{if(String.IsNullOrEmpty(fields["player"].Text)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}fields["target"].Text=name;if(Confirm("Spieler teleportieren?"))await RunTool("teleport");};
+            teleportPlayers.Controls.Add(target);Appearance.Apply(target);
+        }
+        if(toolPlayers.Controls.Count==0)toolPlayers.Controls.Add(LabelFor(Localization.T("Keine Spieler. Bitte aktualisieren.")));
+        if(teleportPlayers.Controls.Count==0)teleportPlayers.Controls.Add(LabelFor(Localization.T("Keine weiteren Online-Spieler.")));
+        toolPlayers.ResumeLayout(true);teleportPlayers.ResumeLayout(true);
+        Appearance.Apply(toolPlayers);Appearance.Apply(teleportPlayers);
+    }
+    List<Dictionary<string,object>> ToolEntries(Dictionary<string,object> response,string key){
+        return response.ContainsKey(key)?((System.Collections.IEnumerable)response[key]).Cast<Dictionary<string,object>>().ToList():new List<Dictionary<string,object>>();
+    }
+    void PopulateTools(Dictionary<string,object> response){
+        skillData=ToolEntries(response,"skills");vehicleData=ToolEntries(response,"vehicles");regionData=ToolEntries(response,"regions");
+        FillSkills(skillData);
+        regionSelect.Items.Clear();foreach(var region in regionData)regionSelect.Items.Add(new ToolChoice(){Name=V(region,"name"),Id=V(region,"name"),Data=region});
+        if(regionSelect.Items.Count>0)regionSelect.SelectedIndex=0;
+        vehiclePage=0;RenderVehicles();
+    }
+    void FillSkills(List<Dictionary<string,object>> data){
+        string previous=fields["perk"].Text;
+        skillList.BeginUpdate();skillList.Items.Clear();
+        foreach(var entry in data)skillList.Items.Add(new ToolChoice(){Id=V(entry,"id"),Name=V(entry,"name"),Data=entry});
+        skillList.EndUpdate();
+        int index=skillList.Items.Cast<ToolChoice>().ToList().FindIndex(x=>x.Id==previous);
+        if(skillList.Items.Count>0)skillList.SelectedIndex=index>=0?index:0;
+    }
+    async Task LoadServerSkills(){
+        string player=fields["player"].Text;if(String.IsNullOrWhiteSpace(player)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}
+        string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(player)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        string result=await BridgeCommand("zle1 skills "+encoded+" - MA");
+        if(!result.StartsWith("ZLE1 OK "))throw new Exception(Localization.T("Server-Skills konnten nicht geladen werden."));
+        string decoded=Encoding.UTF8.GetString(Convert.FromBase64String(result.Substring(8)));
+        var list=new List<Dictionary<string,object>>();
+        foreach(var line in decoded.Split('\n')){
+            var cells=line.Split('\t');if(cells.Length<2)continue;
+            var local=skillData.FirstOrDefault(x=>V(x,"id")==cells[0]);
+            list.Add(new Dictionary<string,object>{{"id",cells[0]},{"name",local==null?cells[1]:V(local,"name")}});
+        }
+        if(list.Count>0)FillSkills(list.OrderBy(x=>V(x,"name")).ToList());
+    }
+    async void RenderVehicles(){
+        if(activePage!="Werkzeuge")return;
+        int ticket=++vehicleGeneration;string query=vehicleSearch.Text.Trim().ToLowerInvariant();
+        var filtered=vehicleData.Where(x=>query.Length==0||(V(x,"name")+" "+V(x,"id")+" "+V(x,"mod")).ToLowerInvariant().Contains(query)).ToList();
+        const int pageSize=40;int max=Math.Max(0,(filtered.Count-1)/pageSize);vehiclePage=Math.Max(0,Math.Min(max,vehiclePage));
+        var entries=filtered.Skip(vehiclePage*pageSize).Take(pageSize).ToList();vehicleCount.Text=filtered.Count+" · "+(vehiclePage+1)+"/"+(max+1);vehiclePrev.Enabled=vehiclePage>0;vehicleNext.Enabled=vehiclePage<max;
+        vehicleList.BeginUpdate();vehicleList.Items.Clear();vehicleIcons.Images.Clear();
+        foreach(var entry in entries){var row=new ListViewItem(V(entry,"name"));row.Tag=entry;row.ToolTipText=V(entry,"id")+" · "+V(entry,"mod");vehicleList.Items.Add(row);}vehicleList.ShowItemToolTips=true;vehicleList.EndUpdate();
+        for(int i=0;i<entries.Count;i++){
+            if(IsDisposed||ticket!=vehicleGeneration)return;
+            using(var image=await CatalogIcon(entries[i])){
+                if(IsDisposed||ticket!=vehicleGeneration)return;
+                if(image!=null){vehicleIcons.Images.Add(image);vehicleList.Items[i].ImageIndex=vehicleIcons.Images.Count-1;}
+            }
+        }
     }
     void CreateConsole(){
         var screen=NewScreen("Konsole","RCON-Befehle und Serverantworten");
@@ -332,8 +449,8 @@ internal class EditorForm:Form {
         var reply=await Request("/api","POST",values);
         return Convert.ToString(reply["result"]);
     }
-    async Task Run(string action){if(working)return;working=true;status.Text=Localization.T("RCON-Anfrage läuft …");try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text=Localization.T("RCON antwortet");if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());playerMetric.Text=players.Items.Count.ToString();}}catch(Exception e){status.Text=Localization.T("RCON-Fehler");Write(e.Message);}await Task.Delay(1100);working=false;}
-    async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text=Localization.T("Katalog wird lokal geladen …");var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text,language=Appearance.Current.Language});generation++;catalogRevision++;foreach(var p in pages.Values)p.Dispose();pages.Clear();pageLru.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();BuildItemIndex();string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
+    async Task Run(string action){if(working)return;working=true;status.Text=Localization.T("RCON-Anfrage läuft …");try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text=Localization.T("RCON antwortet");if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());playerMetric.Text=players.Items.Count.ToString();RefreshToolPlayers();}}catch(Exception e){status.Text=Localization.T("RCON-Fehler");Write(e.Message);}await Task.Delay(1100);working=false;}
+    async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text=Localization.T("Katalog wird lokal geladen …");var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text,language=Appearance.Current.Language});generation++;catalogRevision++;foreach(var p in pages.Values)p.Dispose();pages.Clear();pageLru.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();BuildItemIndex();PopulateTools(r);string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
     internal static string V(Dictionary<string,object> item,string key){return Convert.ToString(item[key]);}
     internal List<Dictionary<string,object>> CatalogItems(){return items;}
     void BuildItemIndex(){itemIndex=items.GroupBy(i=>V(i,"id"),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.ToList(),StringComparer.OrdinalIgnoreCase);}
@@ -635,7 +752,7 @@ internal sealed class CatalogPickerForm : Form {
     readonly ListView list=new ListView();
     readonly ImageList images=new ImageList(){ImageSize=new Size(40,40),ColorDepth=ColorDepth.Depth32Bit};
     readonly TextBox search=new TextBox(),itemId=new TextBox();
-    readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
+    readonly ComboBox mods=new ComboBox();
     readonly Label count=new Label();
     readonly Button prev=new Button(),next=new Button(),add=new Button();
     int page,generation;readonly System.Windows.Forms.Timer queryTimer=new System.Windows.Forms.Timer(){Interval=220};
@@ -699,6 +816,9 @@ internal sealed class CatalogPickerForm : Form {
         }
     }
 }
+
+
+
 
 
 

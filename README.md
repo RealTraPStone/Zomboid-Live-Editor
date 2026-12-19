@@ -39,3 +39,5 @@ Version 0.18 ergänzt responsive Such- und Filterleisten für besonders schmale 
 
 Version 0.19 korrigiert die Kataloganzeige und verwendet für die Rasteransicht eigene auswählbare Kacheln mit Icons.
 
+Version 0.20: Tools now feature clickable online players, localized skill lists, map spawn regions, and searchable vehicle variants with in-game category icons.
+
