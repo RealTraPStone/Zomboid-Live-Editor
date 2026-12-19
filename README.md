@@ -61,3 +61,5 @@ Version 0.30: Revived characters receive a persisted, one-time zombie clearance 
 
 Version 0.32: Optional zombie clearance (radius 1–300 tiles, default 100) and persistent desktop settings. Server admins can use /revive <username|@characterID> [radius 0–300] in the in-game chat or server console. A matching death inventory checkpoint is required; offline characters are restored with their nested and modded items. Radius 0 disables clearance. Requires server bridge v0.20 and one server restart.
 
+Version 0.33: Wider inventory action buttons for online and offline players, with full Add item, Remove item and Set condition labels in German and English.
+
