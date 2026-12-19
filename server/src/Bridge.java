@@ -40,7 +40,7 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.12");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.13");
             if(parts.length!=5)return response(false,"Invalid request");
             long now=System.nanoTime();if(last!=0&&now-last<750_000_000L)return response(false,"Wait one second");last=now;
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
@@ -52,7 +52,7 @@ public final class Bridge {
             if(player==null||Boolean.TRUE.equals(call(player,"isDead")))return response(false,"Player offline or dead");
             String operation=parts[1];
             if(operation.equals("savePlayer")){queuePlayerSave(player);return response(true,"Player save queued");}
-            boolean mutation=Set.of("add","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(operation);
+            boolean mutation=Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(operation);
             if(mutation&&stat(SERVER,"getConnectionFromPlayer",player)==null)return response(false,"Player connection unavailable");
             String result=execute(player,operation,key,value,false);
             if(mutation){
@@ -174,7 +174,7 @@ public final class Bridge {
     private static String offlineExecute(int id,String action,String key,String value)throws Exception{
         if(id<=0)throw new IllegalArgumentException("Invalid character ID");
         boolean read=Set.of("inventory","skills","traits","health").contains(action);
-        if(!read&&!Set.of("add","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
+        if(!read&&!Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
         Object db=database();
         synchronized(db){
             Connection c=connection(db);
@@ -267,13 +267,23 @@ public final class Bridge {
     private static String execute(Object player,String action,String key,String value,boolean offline)throws Exception{
         if(action.equals("maxSkills")||action.equals("allTraits")||action.equals("allTraitsPositive"))return bulk(player,action,offline);
         List<String> rows=new ArrayList<>();
-                if(action.equals("add")){
+        if(action.equals("add")||action.equals("addMany")){
             if(!key.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))throw new IllegalArgumentException("Invalid item ID");
+            int count=action.equals("addMany")?bounded(value,1,100):1;
             Object inventory=call(player,"getInventory");
-            Object item=call(inventory,"AddItem",key);
-            if(item==null)throw new IllegalArgumentException("Unknown item ID");
-            if(!offline)stat(SERVER,"sendAddItemToContainer",inventory,item);
-            return "Applied";
+            List<Object> added=new ArrayList<>();
+            try{
+                for(int i=0;i<count;i++){
+                    Object item=call(inventory,"AddItem",key);
+                    if(item==null)throw new IllegalArgumentException("Unknown item ID");
+                    added.add(item);
+                }
+            }catch(Exception e){
+                for(Object item:added)try{call(inventory,"Remove",item);}catch(Exception rollback){e.addSuppressed(rollback);}
+                throw e;
+            }
+            if(!offline)for(Object item:added)stat(SERVER,"sendAddItemToContainer",inventory,item);
+            return "Added "+added.size()+" items";
         }
         if(action.equals("inventory")||action.equals("remove")||action.equals("condition")){
             List<Object> items=new ArrayList<>();collect(call(player,"getInventory"),items,0);

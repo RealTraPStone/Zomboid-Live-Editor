@@ -625,7 +625,7 @@ internal sealed class LivePlayerForm : Form {
             if(busy||kind.SelectedIndex!=0)return;
             using(var picker=new CatalogPickerForm(editor)){
                 if(picker.ShowDialog(this)==DialogResult.OK && !String.IsNullOrEmpty(picker.SelectedItemId))
-                    await Change("add",picker.SelectedItemId,"");
+                    await Change(picker.SelectedQuantity==1?"add":"addMany",picker.SelectedItemId,picker.SelectedQuantity==1?"":picker.SelectedQuantity.ToString());
             }
         };
         bulk.Click+=async(s,e)=>{
@@ -755,6 +755,8 @@ internal sealed class CatalogPickerForm : Form {
     readonly Label count=new Label();
     readonly Button prev=new Button(),next=new Button(),add=new Button();
     int page,generation;readonly System.Windows.Forms.Timer queryTimer=new System.Windows.Forms.Timer(){Interval=220};
+    readonly NumericUpDown quantity=new NumericUpDown(){Minimum=1,Maximum=100,Value=1,Width=85};
+    public int SelectedQuantity{get;private set;}
     public string SelectedItemId{get;private set;}
     public CatalogPickerForm(EditorForm editor){
         owner=editor;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
@@ -771,6 +773,7 @@ internal sealed class CatalogPickerForm : Form {
         prev.Text="Zurück";prev.Width=90;next.Text="Weiter";next.Width=90;count.AutoSize=true;count.Margin=new Padding(8,7,0,0);
         bottom.Controls.Add(prev);bottom.Controls.Add(next);bottom.Controls.Add(count);bottom.SetFlowBreak(count,true);
         bottom.Controls.Add(new Label(){Text="Ausgewählte Item-ID",AutoSize=true,Margin=new Padding(3,8,3,3)});itemId.Width=260;bottom.Controls.Add(itemId);
+        bottom.SetFlowBreak(itemId,true);bottom.Controls.Add(new Label(){Text="Anzahl",AutoSize=true,Margin=new Padding(3,8,3,3)});bottom.Controls.Add(quantity);
         add.Text="Item hinzufügen";add.Width=150;add.Height=28;bottom.Controls.Add(add);
         var cancel=new Button(){Text="Abbrechen",Width=110,Height=28,DialogResult=DialogResult.Cancel};bottom.Controls.Add(cancel);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
@@ -788,7 +791,7 @@ internal sealed class CatalogPickerForm : Form {
     void SelectItem(){
         string value=itemId.Text.Trim();
         if(!Regex.IsMatch(value,@"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")){MessageBox.Show(Localization.T("Bitte eine gültige Item-ID auswählen."),Text);return;}
-        SelectedItemId=value;DialogResult=DialogResult.OK;Close();
+        quantity.Value=Math.Max(quantity.Minimum,Math.Min(quantity.Maximum,quantity.Value));SelectedQuantity=(int)quantity.Value;SelectedItemId=value;DialogResult=DialogResult.OK;Close();
     }
     async void Render(){
         int ticket=++generation;

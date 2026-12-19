@@ -41,3 +41,5 @@ Version 0.19 korrigiert die Kataloganzeige und verwendet für die Rasteransicht 
 
 Version 0.20: Tools now feature clickable online players, localized skill lists, map spawn regions, and searchable vehicle variants with in-game category icons.
 
+Version 0.22: Item quantity from 1 to 100 in the catalog and online/offline inventory picker. Bulk inventory edits require server bridge v0.13.
+

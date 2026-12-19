@@ -73,7 +73,7 @@ function integer(value, min, max) {
 function build(a) {
   switch(a.action) {
     case 'players': return 'players';
-    case 'items': return 'additem ' + quoted(a.player,'Spieler') + ' ' + identifier(a.item) + ' ' + integer(a.count,1,25);
+    case 'items': return 'additem ' + quoted(a.player,'Spieler') + ' ' + identifier(a.item) + ' ' + integer(a.count,1,100);
     case 'xp':
       if (!/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(a.perk || '')) throw new Error('Skill-ID ungültig.');
       return 'addxp ' + quoted(a.player,'Spieler') + ' ' + a.perk + '=' + integer(a.amount,1,10000);
