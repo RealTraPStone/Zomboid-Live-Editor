@@ -47,3 +47,5 @@ Version 0.23: Revive saved dead characters while the server is running. The play
 
 Version 0.24: private native backend and protected image endpoints, bounded catalog parsing, stricter RCON response validation, safer player selection and server synchronization, and a second integrity check immediately before executable replacement. RCON itself is plaintext; use a trusted network or VPN. Server bridge v0.15 includes the mutation safeguards.
 
+Version 0.25: The server JAR installation dialog displays the required JVM startup argument and includes a copy button in German and English.
+

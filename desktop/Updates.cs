@@ -23,10 +23,11 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.24";
+    internal const string DesktopVersion="0.25";
     internal const string BundledServerVersion="0.15";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";
+    internal const string JavaStartupArgument="-javaagent:"+ServerAsset;
     readonly JavaScriptSerializer json=new JavaScriptSerializer(){MaxJsonLength=Int32.MaxValue};
     WebClient Client(){
         ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
@@ -121,19 +122,27 @@ internal sealed class ServerInstallForm:Form {
     readonly Func<string,Task<string>> bridge;
     readonly TextBox host=new TextBox(),port=new TextBox(),user=new TextBox(),password=new TextBox(),fingerprint=new TextBox(),folder=new TextBox();
     readonly Label status=new Label();
-    readonly Button install=new Button(),export=new Button(),scan=new Button(),checkVersion=new Button();
+    readonly Button install=new Button(),export=new Button(),scan=new Button(),checkVersion=new Button(),copyArgument=new Button();
+    readonly TextBox startupArgument=new TextBox(){ReadOnly=true};
     bool busy;
     public ServerInstallForm(EditorUpdates updates,string serverHost,Func<string,Task<string>> bridgeCommand){
-        this.updates=updates;bridge=bridgeCommand;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Server-JAR installieren";Size=new Size(740,730);MinimumSize=new Size(660,660);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
-        var table=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=2,RowCount=9};
+        this.updates=updates;bridge=bridgeCommand;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Server-JAR installieren";Size=new Size(740,810);MinimumSize=new Size(660,750);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
+        var table=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=2,RowCount=10};
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute,128));
         for(int i=0;i<6;i++)table.RowStyles.Add(new RowStyle(SizeType.Absolute,49));table.RowStyles.Add(new RowStyle(SizeType.Absolute,104));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute,62));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        Field(table,0,"SFTP-Host",host,serverHost);Field(table,1,"SFTP-Port",port,"22");Field(table,2,"SFTP-Benutzer",user,"");Field(table,3,"SFTP-Passwort",password,"");password.UseSystemPasswordChar=true;
-        Field(table,4,"Remote-Verzeichnis",folder,"/");Field(table,5,"SSH-Host-Fingerabdruck",fingerprint,"");
-        scan.Text="Fingerabdruck anzeigen";scan.Width=180;scan.Click+=async(s,e)=>await Scan();var tools=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};tools.Controls.Add(scan);checkVersion.Text="Server-Version prüfen";checkVersion.Width=170;tools.Controls.Add(checkVersion);tools.WrapContents=true;checkVersion.Click+=async(s,e)=>await CheckServerVersion();table.Controls.Add(tools,1,6);
-        var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);table.Controls.Add(buttons,0,7);table.SetColumnSpan(buttons,2);
-        status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die SFTP-Zugangsdaten des Servers und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,8);table.SetColumnSpan(status,2);
+        var startup=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=new Padding(3,0,3,7)};
+        startup.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));startup.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,160));startup.RowStyles.Add(new RowStyle(SizeType.Absolute,25));startup.RowStyles.Add(new RowStyle(SizeType.Absolute,50));startup.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        var title=new Label(){Text="Java-Startargument",AutoSize=true,Tag="section"};startup.Controls.Add(title,0,0);startup.SetColumnSpan(title,2);
+        startupArgument.Text=EditorUpdates.JavaStartupArgument;startupArgument.Dock=DockStyle.Fill;startupArgument.Margin=new Padding(3,10,5,3);startup.Controls.Add(startupArgument,0,1);
+        copyArgument.Text="Kopieren";copyArgument.Width=150;copyArgument.Click+=(s,e)=>{try{Clipboard.SetText(startupArgument.Text);status.Text=Localization.T("Java-Startargument kopiert.");}catch{MessageBox.Show(Localization.T("Zwischenablage nicht verfügbar. Markiere das Argument und kopiere es manuell."),Text);}};startup.Controls.Add(copyArgument,1,1);
+        var hint=new Label(){Text="In die JVM-Startoptionen einfügen. Die JAR gehört ins Server-Arbeitsverzeichnis.",Dock=DockStyle.Fill,Tag="muted",AutoEllipsis=true};startup.Controls.Add(hint,0,2);startup.SetColumnSpan(hint,2);table.Controls.Add(startup,0,0);table.SetColumnSpan(startup,2);
+        Field(table,1,"SFTP-Host",host,serverHost);Field(table,2,"SFTP-Port",port,"22");Field(table,3,"SFTP-Benutzer",user,"");Field(table,4,"SFTP-Passwort",password,"");password.UseSystemPasswordChar=true;
+        Field(table,5,"Remote-Verzeichnis",folder,"/");Field(table,6,"SSH-Host-Fingerabdruck",fingerprint,"");
+        scan.Text="Fingerabdruck anzeigen";scan.Width=180;scan.Click+=async(s,e)=>await Scan();var tools=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};tools.Controls.Add(scan);checkVersion.Text="Server-Version prüfen";checkVersion.Width=170;tools.Controls.Add(checkVersion);tools.WrapContents=true;checkVersion.Click+=async(s,e)=>await CheckServerVersion();table.Controls.Add(tools,1,7);
+        var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);table.Controls.Add(buttons,0,8);table.SetColumnSpan(buttons,2);
+        status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die SFTP-Zugangsdaten des Servers und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,9);table.SetColumnSpan(status,2);
         Controls.Add(table);
         export.Click+=async(s,e)=>await Export();install.Click+=async(s,e)=>await Install();Appearance.Apply(this);
     }
@@ -213,7 +222,7 @@ internal sealed class ServerInstallForm:Form {
                 string version=await updates.PrepareServerJar(temp);
                 status.Text="Übertrage Server-JAR "+version+" per SFTP …";
                 await Task.Run(()=>Upload(options,temp));
-                status.Text="Server-JAR "+version+" installiert. Dedicated Server neu starten. Beim ersten Setup zusätzlich -javaagent:ZomboidLiveEditorServer.jar setzen.";
+                status.Text="Server-JAR "+version+" installiert. Dedicated Server neu starten. Beim ersten Setup zusätzlich "+EditorUpdates.JavaStartupArgument+" setzen.";
             }finally{try{File.Delete(temp);}catch{}}
         }catch(Exception e){status.Text=e.Message;}
         finally{Working(false);}
