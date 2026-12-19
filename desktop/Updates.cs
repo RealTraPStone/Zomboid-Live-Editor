@@ -23,8 +23,8 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.23";
-    internal const string BundledServerVersion="0.14";
+    internal const string DesktopVersion="0.24";
+    internal const string BundledServerVersion="0.15";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";
     readonly JavaScriptSerializer json=new JavaScriptSerializer(){MaxJsonLength=Int32.MaxValue};
@@ -98,7 +98,7 @@ internal sealed class EditorUpdates {
         try{
             await Download(release,DesktopAsset,stage);
             Launcher.Extract("UpdateWorker.exe",helper,false);
-            string arguments=Process.GetCurrentProcess().Id+" "+Encode(target)+" "+Encode(stage);
+            string arguments=Process.GetCurrentProcess().Id+" "+Encode(target)+" "+Encode(stage)+" "+release.Assets[DesktopAsset].Hash;
             Process.Start(new ProcessStartInfo(helper,arguments){UseShellExecute=false,CreateNoWindow=true});
             return true;
         }catch{try{File.Delete(stage);}catch{}try{File.Delete(helper);}catch{}throw;}
@@ -107,7 +107,7 @@ internal sealed class EditorUpdates {
     internal async Task<string> PrepareServerJar(string destination){
         UpdateRelease release=null;
         try{release=await Latest();}catch(WebException){}
-        if(release!=null&&release.Assets.ContainsKey(ServerAsset)){
+        if(release!=null&&release.Version>=VersionFromTag(DesktopVersion)&&release.Assets.ContainsKey(ServerAsset)){
             await Download(release,ServerAsset,destination);
             return release.Tag;
         }

@@ -45,3 +45,5 @@ Version 0.22: Item quantity from 1 to 100 in the catalog and online/offline inve
 
 Version 0.23: Revive saved dead characters while the server is running. The player must disconnect first and the character record must still exist. The original data is backed up; saved skills, traits and inventory are retained, and health restored. Items no longer present in the record cannot be recovered. Requires bridge v0.14.
 
+Version 0.24: private native backend and protected image endpoints, bounded catalog parsing, stricter RCON response validation, safer player selection and server synchronization, and a second integrity check immediately before executable replacement. RCON itself is plaintext; use a trusted network or VPN. Server bridge v0.15 includes the mutation safeguards.
+

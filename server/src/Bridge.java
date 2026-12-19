@@ -5,9 +5,10 @@ import java.util.*;
 import java.sql.*;
 import java.nio.*;
 import java.nio.file.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class Bridge {
-    private static long last;
+    private static final AtomicLong last=new AtomicLong();
     private static final String SERVER="zombie.network.GameServer";
     private static Class<?> type(String name)throws Exception{return Class.forName(name);}
     private static Object field(String className,String name)throws Exception{return type(className).getField(name).get(null);}
@@ -40,9 +41,9 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.14");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.15");
             if(parts.length!=5)return response(false,"Invalid request");
-            long now=System.nanoTime();if(last!=0&&now-last<750_000_000L)return response(false,"Wait one second");last=now;
+            long now=System.nanoTime(),previous=last.get();if((previous!=0&&now-previous<750_000_000L)||!last.compareAndSet(previous,now))return response(false,"Wait one second");
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
                         if(name.isEmpty()||name.length()>100||key.length()>120||value.length()>120)return response(false,"Invalid parameters");
             if(parts[1].equals("roster"))return response(true,offlineRoster(value));
@@ -56,7 +57,7 @@ public final class Bridge {
             if(mutation&&stat(SERVER,"getConnectionFromPlayer",player)==null)return response(false,"Player connection unavailable");
             String result=execute(player,operation,key,value,false);
             if(mutation){
-                queuePlayerSave(player);
+                try{queuePlayerSave(player);}catch(Exception e){throw new IllegalStateException("Live change applied, but saving failed. Inspect the player before retrying.",e);}
                 result+="; player save queued";
             }
             if(result.length()>45000)return response(false,"Response too large");
@@ -191,7 +192,7 @@ public final class Bridge {
                     original=r.getBytes(7);
                 }
             }
-            if(user.isEmpty()||online(user,split))throw new IllegalStateException("Character online; use live editor");
+            if(user.isEmpty()||online(user,split))throw new IllegalStateException(revive?"Character connected; disconnect before reviving":"Character online; use live editor");
             noPending(db,user,split,steam);
             if(original==null||original.length==0||original.length>1048576||version!=number(stat("zombie.iso.IsoWorld","getWorldVersion")))throw new IllegalStateException("Unsupported or outdated character data");
             Object player=loadDetached(original,version,slot,revive);
@@ -228,6 +229,8 @@ public final class Bridge {
         Object xp=call(player,"getXp");
         ByteBuffer snapshot=ByteBuffer.allocate(1048576);
         call(xp,"save",snapshot);snapshot.flip();
+        Map<Object,Integer> previousLevels=new LinkedHashMap<>();
+        Map<Object,Boolean> previousTraits=new LinkedHashMap<>();
         int changed=0;
         try{
             if(action.equals("maxSkills")){
@@ -239,7 +242,8 @@ public final class Bridge {
                     if(call(definition,"getParent")==none)continue;
                     Object perk=call(definition,"getType");
                     if(!handled.add(perk))continue;
-                    if(number(call(player,"getPerkLevel",perk))!=10){call(player,"setPerkLevelDebug",perk,10);changed++;}
+                    int oldLevel=number(call(player,"getPerkLevel",perk));
+                    if(oldLevel!=10){previousLevels.put(perk,oldLevel);call(player,"setPerkLevelDebug",perk,10);changed++;}
                     call(xp,"setXPToLevel",perk,10);
                 }
             }else{
@@ -252,7 +256,7 @@ public final class Bridge {
                         if(number(call(definition,"getCost"))>=0)continue;
                         Object trait=call(definition,"getType");
                         if(!handled.add(trait)||!Boolean.TRUE.equals(call(traits,"get",trait)))continue;
-                        call(traits,"set",trait,false);
+                        previousTraits.put(trait,true);call(traits,"set",trait,false);
                         call(player,"modifyTraitXPBoost",trait,true);
                         changed++;
                     }
@@ -261,7 +265,7 @@ public final class Bridge {
                     if(positiveOnly&&number(call(definition,"getCost"))<=0)continue;
                     Object trait=call(definition,"getType");
                     if(!handled.add(trait)||Boolean.TRUE.equals(call(traits,"get",trait)))continue;
-                    call(traits,"set",trait,true);
+                    previousTraits.put(trait,false);call(traits,"set",trait,true);
                     call(player,"modifyTraitXPBoost",trait,false);
                     changed++;
                 }
@@ -270,6 +274,11 @@ public final class Bridge {
             return "Updated "+changed+" entries";
         }catch(Exception e){
             try{
+                for(Map.Entry<Object,Integer> entry:previousLevels.entrySet())call(player,"setPerkLevelDebug",entry.getKey(),entry.getValue());
+                if(!previousTraits.isEmpty()){
+                    Object traits=call(player,"getCharacterTraits");
+                    for(Map.Entry<Object,Boolean> entry:previousTraits.entrySet())call(traits,"set",entry.getKey(),entry.getValue());
+                }
                 snapshot.rewind();
                 call(xp,"load",snapshot,number(stat("zombie.iso.IsoWorld","getWorldVersion")));
                 if(!offline)packet(player,"PlayerXp",player);
@@ -295,7 +304,15 @@ public final class Bridge {
                 for(Object item:added)try{call(inventory,"Remove",item);}catch(Exception rollback){e.addSuppressed(rollback);}
                 throw e;
             }
-            if(!offline)for(Object item:added)stat(SERVER,"sendAddItemToContainer",inventory,item);
+            if(!offline){
+                List<Object> sent=new ArrayList<>();
+                try{for(Object item:added){sent.add(item);stat(SERVER,"sendAddItemToContainer",inventory,item);}}
+                catch(Exception e){
+                    for(Object item:added)try{call(inventory,"Remove",item);}catch(Exception rollback){e.addSuppressed(rollback);}
+                    for(Object item:sent)try{stat(SERVER,"sendRemoveItemFromContainer",inventory,item);}catch(Exception rollback){e.addSuppressed(rollback);}
+                    throw new IllegalStateException("Item synchronization failed. Reload the player before retrying.",e);
+                }
+            }
             return "Added "+added.size()+" items";
         }
         if(action.equals("inventory")||action.equals("remove")||action.equals("condition")){

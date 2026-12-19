@@ -78,7 +78,7 @@ internal class EditorForm:Form {
     int currentPage=0, generation=0;
     string url, token, runtime;
     Process child;
-    bool working, scanning;
+    bool working, scanning, updating, updateInstalling, closing;
     public EditorForm(){
         Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
         Text="Zomboid Live Editor • v"+EditorUpdates.DesktopVersion;Width=1400;Height=880;MinimumSize=new Size(1100,720);StartPosition=FormStartPosition.CenterScreen;
@@ -111,9 +111,10 @@ internal class EditorForm:Form {
         status.Text=Localization.T("Startet …");status.Tag="accent";status.TextAlign=ContentAlignment.MiddleRight;status.Dock=DockStyle.Fill;mast.Controls.Add(status,1,0);main.Controls.Add(mast,0,0);
         screenHost.Dock=DockStyle.Fill;screenHost.Tag="background";screenHost.Margin=new Padding(0);main.Controls.Add(screenHost,0,1);shell.Controls.Add(main,1,0);Controls.Add(shell);
         CreateOverview();CreatePlayers();CreateCatalog();CreateTools();CreateConsole();CreateSettings();
+        foreach(string key in new[]{"host","port","password"})fields[key].TextChanged+=(s,e)=>{players.Items.Clear();fields["player"].Clear();playerMetric.Text="0";RefreshToolPlayers();status.Text=Localization.T("Bereit");};
         string initial=screens.ContainsKey(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";
         catalogSearchTimer.Tick+=(sender,e)=>{catalogSearchTimer.Stop();currentPage=0;RenderCatalog();};vehicleSearchTimer.Tick+=(sender,e)=>{vehicleSearchTimer.Stop();vehiclePage=0;RenderVehicles();};gameUpdateTimer.Tick+=async(sender,e)=>await CheckGameFiles(false);ShowScreen(initial);ApplyAppearance();RenderCatalog();
-        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>{catalogSearchTimer.Stop();vehicleSearchTimer.Stop();gameUpdateTimer.Stop();Stop();};ResumeLayout(true);
+        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>{closing=true;catalogSearchTimer.Stop();vehicleSearchTimer.Stop();gameUpdateTimer.Stop();Stop();};ResumeLayout(true);
     }
     Panel NewScreen(string name,string description){
         var screen=new Panel(){Dock=DockStyle.Fill,Tag="background",Visible=false,Margin=new Padding(0)};
@@ -259,7 +260,7 @@ internal class EditorForm:Form {
         card=Card();cards.Controls.Add(card,1,0);var a=Stack(card);Heading(a,"Teleportieren");Heading(a,"Zum Spieler");
         a.Controls.Add(teleportPlayers);
         Heading(a,"Zur Region");regionSelect.DisplayMember="Name";a.Controls.Add(regionSelect);
-        regionCoordinates.Tag="muted";regionCoordinates.AutoSize=true;a.Controls.Add(regionCoordinates);
+        regionCoordinates.Tag="muted";regionCoordinates.AutoSize=true;regionCoordinates.Margin=new Padding(3,8,3,7);regionCoordinates.MinimumSize=new Size(0,22);a.Controls.Add(regionCoordinates);
         regionSelect.SelectedIndexChanged+=(s,e)=>{
             var choice=regionSelect.SelectedItem as ToolChoice;
             if(choice==null){fields["x"].Clear();fields["y"].Clear();fields["z"].Clear();regionCoordinates.Text="";return;}
@@ -284,7 +285,8 @@ internal class EditorForm:Form {
         public override string ToString(){return Name;}
     }
     async Task RunTool(string action){
-        if(String.IsNullOrWhiteSpace(fields["player"].Text)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}
+        if(!players.Items.Contains(fields["player"].Text)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}
+        if(action=="teleport"&&(!players.Items.Contains(fields["target"].Text)||fields["player"].Text==fields["target"].Text))return;
         if(action=="xp"&&String.IsNullOrWhiteSpace(fields["perk"].Text)){MessageBox.Show(Localization.T("Bitte eine Fähigkeit auswählen."),Text);return;}
         if(action=="vehicle"&&String.IsNullOrWhiteSpace(fields["vehicle"].Text)){MessageBox.Show(Localization.T("Bitte ein Fahrzeug auswählen."),Text);return;}
         await Run(action);
@@ -351,7 +353,7 @@ internal class EditorForm:Form {
             if(IsDisposed||ticket!=vehicleGeneration)return;
             using(var image=await CatalogIcon(entries[i])){
                 if(IsDisposed||ticket!=vehicleGeneration)return;
-                if(image!=null){vehicleIcons.Images.Add(image);vehicleList.Items[i].ImageIndex=vehicleIcons.Images.Count-1;}
+                if(image!=null){using(var thumbnail=new Bitmap(48,48)){using(var g=Graphics.FromImage(thumbnail)){g.Clear(Color.FromArgb(214,221,227));g.DrawImageUnscaled(image,4,4);}vehicleIcons.Images.Add(thumbnail);}vehicleList.Items[i].ImageIndex=vehicleIcons.Images.Count-1;}
             }
         }
     }
@@ -400,9 +402,10 @@ internal class EditorForm:Form {
         Appearance.Apply(this);pageTitle.Text=Localization.T(activePage);pageDescription.Text=Localization.T(descriptions[activePage]);ResizeCatalogColumns();
     }
     bool Confirm(string message){return MessageBox.Show(Localization.T(message),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
-    void Write(string s){if(IsDisposed)return;log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+s+Environment.NewLine);}
+    void Write(string s){if(IsDisposed||closing)return;if(log.TextLength>200000){log.Select(0,log.TextLength-100000);log.SelectedText="";}log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+s+Environment.NewLine);}
     async Task CheckAndInstallUpdate(){
-        if(working){Write("Bitte laufende Serveranfrage beenden.");return;}
+        if(working||updating){Write("Bitte laufende Serveranfrage oder Aktualisierung beenden.");return;}
+        updating=true;
         try{
             Write("Prüfe GitHub auf neue Versionen …");
             var release=await updates.Latest();
@@ -411,44 +414,73 @@ internal class EditorForm:Form {
                 MessageBox.Show(Localization.T("Der Editor ist auf dem neuesten Stand."),Text);return;
             }
             Write("Lade "+release.Tag+" und prüfe SHA-256 …");
-            if(await updates.InstallDesktop(release)){Write("Update geprüft. Programm wird neu gestartet.");Close();}
-        }catch(Exception e){Write("Update: "+e.Message);MessageBox.Show("Update nicht möglich: "+e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);}
+            if(working||Application.OpenForms.Count>1){Write("Bitte laufende Serveranfrage beenden und erneut nach Updates suchen.");return;}
+            updateInstalling=true;
+            if(!closing&&await updates.InstallDesktop(release)){Write("Update geprüft. Programm wird neu gestartet.");Close();}
+        }catch(Exception e){Write("Update: "+e.Message);if(!closing)MessageBox.Show("Update nicht möglich: "+e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);}
+        finally{updateInstalling=false;updating=false;}
     }
     async Task StartupUpdateCheck(){
+        if(updating||closing)return;updating=true;
         try{
             var latest=await updates.Latest();
-                        if(!IsDisposed&&latest.Version>EditorUpdates.VersionFromTag(EditorUpdates.DesktopVersion)){
+                        if(!IsDisposed&&!closing&&latest.Version>EditorUpdates.VersionFromTag(EditorUpdates.DesktopVersion)){
                 Write("Update "+latest.Tag+" verfügbar.");
                 if(Appearance.Current.AutoEditorUpdate&&!working&&Application.OpenForms.Count==1){
-                    if(await updates.InstallDesktop(latest)){Close();return;}
+                    updateInstalling=true;if(await updates.InstallDesktop(latest)){Close();return;}
                 }
             }
-        }catch{}
+        }catch{}finally{updateInstalling=false;updating=false;}
     }
     async Task Start(){
         try{
             runtime=Path.Combine(Path.GetTempPath(),"ZomboidEditor-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(runtime);
             await Task.Run(()=>{foreach(string file in new[]{"editor.js","catalog.js","index.html"})Launcher.Extract(file,Path.Combine(runtime,file),false);Launcher.Extract("node.exe.gz",Path.Combine(runtime,"node.exe"),true);});
-            var info=new ProcessStartInfo(Path.Combine(runtime,"node.exe"),"editor.js --no-browser"){WorkingDirectory=runtime,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-            info.EnvironmentVariables["ZOMBOID_EDITOR_LAUNCHER"]=Assembly.GetExecutingAssembly().Location;child=Process.Start(info);
-            string line=await child.StandardOutput.ReadLineAsync();if(line==null||!line.Contains("http://"))throw new Exception("Lokaler Editor konnte nicht gestartet werden.");
-            url=line.Substring(line.IndexOf("http://")).Trim();using(var web=new WebClient()){web.Encoding=Encoding.UTF8;string page=await web.DownloadStringTaskAsync(url+"/");token=Regex.Match(page,"const token='([a-f0-9]+)'").Groups[1].Value;}
-            status.Text=Localization.T("Bereit");await Profile("GET");var updateCheck=StartupUpdateCheck();try{await LoadCatalog();await CheckGameFiles(false);gameUpdateTimer.Enabled=Appearance.Current.AutoGameCheck;}catch(Exception catalogError){Write("Katalog: "+catalogError.Message);}
-        }catch(Exception e){status.Text=Localization.T("Start fehlgeschlagen");Write(e.Message);}
+            if(closing){Stop();return;}
+            byte[] secret=new byte[32];using(var random=RandomNumberGenerator.Create())random.GetBytes(secret);token=String.Concat(secret.Select(b=>b.ToString("x2")));
+            var info=new ProcessStartInfo(Path.Combine(runtime,"node.exe"),"editor.js --no-browser"){WorkingDirectory=runtime,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            info.EnvironmentVariables["ZOMBOID_EDITOR_LAUNCHER"]=Assembly.GetExecutingAssembly().Location;info.EnvironmentVariables["ZOMBOID_EDITOR_TOKEN"]=token;child=Process.Start(info);child.BeginErrorReadLine();
+            var readLine=child.StandardOutput.ReadLineAsync();if(await Task.WhenAny(readLine,Task.Delay(15000))!=readLine)throw new IOException("Zeitlimit beim lokalen Editor-Start.");
+            string line=await readLine;var address=Regex.Match(line??"",@"^Zomboid Live Editor: (http://127\.0\.0\.1:[0-9]{1,5})$");if(!address.Success)throw new IOException("Lokaler Editor konnte nicht gestartet werden.");
+            url=address.Groups[1].Value;if(closing){Stop();return;}
+            status.Text=Localization.T("Bereit");try{await Profile("GET");}catch(Exception profileError){Write("Verbindung: "+profileError.Message);}if(closing)return;var updateCheck=StartupUpdateCheck();try{await LoadCatalog();if(closing)return;await CheckGameFiles(false);if(!closing)gameUpdateTimer.Enabled=Appearance.Current.AutoGameCheck;}catch(Exception catalogError){Write("Katalog: "+catalogError.Message);}
+        }catch(Exception e){if(!closing){status.Text=Localization.T("Start fehlgeschlagen");Write(e.Message);}Stop();}
     }
     void Stop(){try{if(child!=null&&!child.HasExited){child.Kill();child.WaitForExit(2000);}}catch{}try{if(runtime!=null)Directory.Delete(runtime,true);}catch{}foreach(var p in pages.Values)p.Dispose();}
     async Task<Dictionary<string,object>> Request(string endpoint,string method,object data=null){
         if(url==null||token==null)throw new Exception("Editor startet noch.");
-        using(var web=new WebClient()){web.Encoding=Encoding.UTF8;web.Headers["X-Editor-Token"]=token;web.Headers[HttpRequestHeader.ContentType]="application/json";try{string reply=method=="GET"?await web.DownloadStringTaskAsync(url+endpoint):await web.UploadStringTaskAsync(url+endpoint,method,data==null?"":json.Serialize(data));return json.Deserialize<Dictionary<string,object>>(reply);}catch(WebException e){if(e.Response!=null){using(var reader=new StreamReader(e.Response.GetResponseStream())){var err=json.Deserialize<Dictionary<string,object>>(reader.ReadToEnd());throw new Exception(Convert.ToString(err["error"]));}}throw;}}
+        using(var web=new WebClient()){web.Proxy=null;web.Encoding=Encoding.UTF8;web.Headers["X-Editor-Token"]=token;web.Headers[HttpRequestHeader.ContentType]="application/json";try{string reply=method=="GET"?await web.DownloadStringTaskAsync(url+endpoint):await web.UploadStringTaskAsync(url+endpoint,method,data==null?"":json.Serialize(data));return json.Deserialize<Dictionary<string,object>>(reply);}catch(WebException e){if(e.Response!=null){using(var reader=new StreamReader(e.Response.GetResponseStream())){var err=json.Deserialize<Dictionary<string,object>>(reader.ReadToEnd());throw new Exception(Convert.ToString(err["error"]));}}throw;}}
     }
     Dictionary<string,object> Values(){return fields.ToDictionary(x=>x.Key,x=>(object)x.Value.Text);}
     async Task Profile(string method){var r=await Request("/profile",method,method=="POST"?Values():null);if(method=="GET"&&r.ContainsKey("profile")&&r["profile"]!=null){var p=(Dictionary<string,object>)r["profile"];foreach(string k in new[]{"host","port","password"})fields[k].Text=Convert.ToString(p[k]);Write("Gespeicherte Verbindung geladen.");}else if(method=="POST")Write("Verbindung verschlüsselt gespeichert.");else if(method=="DELETE"){fields["password"].Clear();Write("Gespeicherte Verbindung gelöscht.");}}
     async Task<string> BridgeCommand(string command){
+        if(working||updateInstalling)throw new InvalidOperationException("Bitte laufende Anfrage beenden.");
+        working=true;
+        try{
         var values=Values();values["action"]="console";values["command"]=command;
         var reply=await Request("/api","POST",values);
         return Convert.ToString(reply["result"]);
+        }finally{working=false;}
     }
-    async Task Run(string action){if(working)return;working=true;status.Text=Localization.T("RCON-Anfrage läuft …");try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text=Localization.T("RCON antwortet");if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());playerMetric.Text=players.Items.Count.ToString();RefreshToolPlayers();}}catch(Exception e){status.Text=Localization.T("RCON-Fehler");Write(e.Message);}await Task.Delay(1100);working=false;}
+    async Task Run(string action){
+        if(working||updateInstalling){Write("Bitte laufende Anfrage beenden.");return;}
+        working=true;status.Text=Localization.T("RCON-Anfrage läuft …");
+        try{
+            var values=Values();values["action"]=action;
+            var r=await Request("/api","POST",values);if(closing){working=false;return;}
+            string result=Convert.ToString(r["result"]);Write(result);
+            if(new[]{"host","port","password"}.Any(key=>fields[key].Text!=Convert.ToString(values[key]))){await Task.Delay(1100);working=false;return;}
+            status.Text=Localization.T("RCON antwortet");
+            if(action=="players"){
+                string selected=fields["player"].Text;
+                players.Items.Clear();
+                foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-")){string name=l.Trim().Substring(1).Trim();if(name.Length>0&&!players.Items.Contains(name))players.Items.Add(name);}
+                if(players.Items.Contains(selected))players.SelectedItem=selected;else fields["player"].Clear();
+                playerMetric.Text=players.Items.Count.ToString();RefreshToolPlayers();
+            }
+        }catch(Exception e){if(!closing){status.Text=Localization.T("RCON-Fehler");Write(e.Message);}}
+        await Task.Delay(1100);working=false;
+    }
     async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text=Localization.T("Katalog wird lokal geladen …");var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text,language=Appearance.Current.Language});generation++;catalogRevision++;foreach(var p in pages.Values)p.Dispose();pages.Clear();pageLru.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();BuildItemIndex();PopulateTools(r);string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
     internal static string V(Dictionary<string,object> item,string key){return Convert.ToString(item[key]);}
     internal List<Dictionary<string,object>> CatalogItems(){return items;}
@@ -487,7 +519,7 @@ internal class EditorForm:Form {
         try{
             if(!pages.ContainsKey(asset)){
                 using(var web=new WebClient()){
-                    byte[] raw=await web.DownloadDataTaskAsync(url+"/asset/"+asset);
+                    web.Proxy=null;web.Headers["X-Editor-Token"]=token;byte[] raw=await web.DownloadDataTaskAsync(url+"/asset/"+asset);
                     if(IsDisposed||revision!=catalogRevision)return null;
                     if(!pages.ContainsKey(asset)){using(var mem=new MemoryStream(raw))using(var bitmap=new Bitmap(mem))pages[asset]=new Bitmap(bitmap);}
                 }

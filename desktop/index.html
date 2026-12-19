@@ -12,7 +12,7 @@
 <section><h2>Fahrzeug hinzufügen</h2><label for="vehicle">Fahrzeug-ID</label><input id="vehicle" value="Base.VanAmbulance"><button data-action="vehicle">Beim Spieler spawnen</button></section></div>
 <section><h2>RCON-Konsole</h2><div class="row"><input id="command" placeholder="z. B. help" autocomplete="off"><button data-action="console">Senden</button></div><pre id="log" class="console" aria-live="polite">Bereit.</pre><p class="hint">Die Konsole unterstützt direkte Serverbefehle. Antworten erscheinen hier; prüfe sie vor einer Wiederholung.</p></section></div></main><footer>Lokale Anwendung · Keine automatischen Serverabfragen</footer>
 <script>
-const token='__TOKEN__', $=id=>document.getElementById(id);
+const token=location.hash.slice(1), $=id=>document.getElementById(id);
 let busy=false;
 function log(message){const line='['+new Date().toLocaleTimeString()+'] '+message; const element=$('log');element.textContent=(element.textContent+'\n'+line).slice(-20000);element.scrollTop=element.scrollHeight}
 function displayPlayers(result){
@@ -48,8 +48,8 @@ function renderCatalog(){
   const b=document.createElement('button');b.className='catalog-item';b.title=item.id;
   const box=document.createElement('div');box.className='iconbox';const img=item.image;
   if(img){
-    if(img.w){const sprite=document.createElement('span');sprite.className='sprite';const scale=Math.min(2,38/Math.max(img.w,img.h));Object.assign(sprite.style,{width:img.w*scale+'px',height:img.h*scale+'px',backgroundImage:'url(/asset/'+img.asset+')',backgroundSize:img.width*scale+'px '+img.height*scale+'px',backgroundPosition:-img.x*scale+'px '+(-img.y*scale)+'px'});box.append(sprite)}
-    else{const image=document.createElement('img');image.src='/asset/'+img.asset;image.style.cssText='max-width:38px;max-height:38px;image-rendering:pixelated';box.append(image)}
+    if(img.w){const sprite=document.createElement('span');sprite.className='sprite';const scale=Math.min(2,38/Math.max(img.w,img.h));Object.assign(sprite.style,{width:img.w*scale+'px',height:img.h*scale+'px',backgroundImage:'url(/asset/'+img.asset+'?token='+encodeURIComponent(token)+')',backgroundSize:img.width*scale+'px '+img.height*scale+'px',backgroundPosition:-img.x*scale+'px '+(-img.y*scale)+'px'});box.append(sprite)}
+    else{const image=document.createElement('img');image.src='/asset/'+img.asset+'?token='+encodeURIComponent(token);image.style.cssText='max-width:38px;max-height:38px;image-rendering:pixelated';box.append(image)}
   }else{box.textContent='—'}
   const name=document.createElement('span');name.textContent=item.name;const info=document.createElement('small');info.textContent=item.mod+' · '+item.category;name.append(info);b.append(box,name);
   b.addEventListener('click',()=>{$('item').value=item.id;$('item').scrollIntoView({block:'center',behavior:'smooth'});$('item').focus({preventScroll:true});log('Item ausgewählt: '+item.name+' ('+item.id+')')});list.append(b);
