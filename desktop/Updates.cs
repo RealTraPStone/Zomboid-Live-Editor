@@ -23,7 +23,7 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.26";
+    internal const string DesktopVersion="0.27";
     internal const string BundledServerVersion="0.16";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";

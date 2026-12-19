@@ -40,6 +40,7 @@ internal sealed class Palette {
     }
 }
 internal static class Appearance {
+    internal static readonly string[] Themes={"Graphit","Black","Oliv","Mitternacht","Hell"};
     static readonly JavaScriptSerializer json=new JavaScriptSerializer();
     static readonly string FilePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZomboidLiveEditor","appearance.json");
     static readonly HashSet<ListView> styledLists=new HashSet<ListView>();
@@ -54,7 +55,7 @@ internal static class Appearance {
             if(File.Exists(FilePath)){
                 var result=json.Deserialize<AppearanceSettings>(File.ReadAllText(FilePath));
                 if(result!=null){
-                    if(!new[]{"Graphit","Black","Oliv","Mitternacht","Hell"}.ContainsValue(result.Theme))result.Theme="Graphit";
+                    if(!Themes.ContainsValue(result.Theme))result.Theme="Graphit";
                     if(result.Language!="en")result.Language="de";result.FontSize=Math.Max(9,Math.Min(13,result.FontSize));
                     if(!new[]{"Kompakt","Komfortabel","Groß"}.ContainsValue(result.Density))result.Density="Komfortabel";
                     return result;

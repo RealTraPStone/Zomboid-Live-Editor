@@ -51,3 +51,5 @@ Version 0.25: The server JAR installation dialog displays the required JVM start
 
 Version 0.26: Event-based death checkpoints save the native character data before the game transfers the inventory to the corpse. One checkpoint per account and character slot is kept in zle-death-backups in the current world save directory. A checkpoint is bound to the exact dead character record before restoration. Reviving restores nested and modded items from that checkpoint, assigns fresh item IDs, and validates the result. Corpses and other world loot are not modified. No polling or periodic inventory scans. Deaths before installation have no checkpoint. Requires server bridge v0.16 and one server restart after installation.
 
+Version 0.27: Fix Black Mode selection and persistence by sharing the same theme list between the dropdown, preview buttons and saved settings.
+
