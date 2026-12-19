@@ -45,6 +45,7 @@ internal static class Appearance {
     static readonly HashSet<ListView> styledLists=new HashSet<ListView>();
     static readonly HashSet<ComboBox> styledCombos=new HashSet<ComboBox>();
     static readonly HashSet<Control> rounded=new HashSet<Control>();
+    static readonly Dictionary<Button,Size> buttonSizes=new Dictionary<Button,Size>();
     internal static AppearanceSettings Current=Load();
     internal static Palette Colors{get{return Palette.For(Current);}}
     internal static int IconSize{get{return Current.Density=="Kompakt"?32:Current.Density=="Groß"?48:40;}}
@@ -66,7 +67,7 @@ internal static class Appearance {
     internal static void Save(){Directory.CreateDirectory(Path.GetDirectoryName(FilePath));File.WriteAllText(FilePath,json.Serialize(Current));}
     internal static void Apply(Control root){
         var colors=Colors;
-        ApplyOne(root,colors);Localization.Apply(root);
+        Localization.Apply(root);ApplyOne(root,colors);
     }
     static Font NewFont(Control control,float size,FontStyle style){return new Font(control.Font.Name,size,style);}
     static void ApplyOne(Control c,Palette p){
@@ -86,12 +87,12 @@ internal static class Appearance {
             c.BackColor=p.Field;c.ForeColor=p.Text;c.Font=NewFont(c,Current.FontSize,FontStyle.Regular);
         }else if(c is ListView){
             var list=(ListView)c;list.BackColor=p.Field;list.ForeColor=p.Text;list.Font=NewFont(c,Current.FontSize,FontStyle.Regular);list.BorderStyle=BorderStyle.None;
-            if(styledLists.Add(list)){list.DrawColumnHeader+=DrawHeader;list.DrawItem+=DrawItem;list.DrawSubItem+=DrawCell;list.Disposed+=(s,e)=>styledLists.Remove(list);}
+            if(styledLists.Add(list)){list.DrawColumnHeader+=DrawHeader;list.DrawItem+=DrawItem;list.DrawSubItem+=DrawCell;list.Resize+=(sender,e)=>FillLastColumn(list);list.Disposed+=(s,e)=>styledLists.Remove(list);}
             list.OwnerDraw=list.View==View.Details;
             list.Invalidate();
         }else if(c is Button){
             var b=(Button)c;b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=p.Border;b.FlatAppearance.MouseOverBackColor=p.Hover;b.FlatAppearance.MouseDownBackColor=p.Selected;
-            b.Font=NewFont(c,Current.FontSize,role=="primary"||role=="nav-active"?FontStyle.Bold:FontStyle.Regular);Round(b,8);
+            b.Font=NewFont(c,Current.FontSize,role=="primary"||role=="nav-active"?FontStyle.Bold:FontStyle.Regular);FitButton(b);Round(b,8);
                         if(role.StartsWith("swatch:")){
                 string name=role.Substring(7);var preview=Palette.For(new AppearanceSettings(){Theme=name});
                 b.BackColor=preview.Surface;b.ForeColor=preview.Text;b.FlatAppearance.BorderColor=name==Current.Theme?p.Accent:preview.Border;b.FlatAppearance.BorderSize=name==Current.Theme?2:1;b.FlatAppearance.MouseOverBackColor=preview.Hover;
@@ -105,6 +106,33 @@ internal static class Appearance {
             c.Font=NewFont(c,size,role=="title"||role=="heading"||role=="section"||role=="metric"?FontStyle.Bold:FontStyle.Regular);
         }else if(c is CheckBox){c.BackColor=Color.Transparent;c.ForeColor=p.Text;c.Font=NewFont(c,Current.FontSize,FontStyle.Regular);}
         foreach(Control child in c.Controls)ApplyOne(child,p);
+    }
+    internal static void FitButton(Button b){
+        Size original;
+        if(!buttonSizes.TryGetValue(b,out original)){
+            original=b.Size;buttonSizes[b]=original;
+            b.Disposed+=(sender,e)=>buttonSizes.Remove(b);b.Paint+=DrawDisabledButton;
+        }
+        var measured=TextRenderer.MeasureText(b.Text,b.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix);
+        int height=Math.Max(38,Math.Max(measured.Height,b.Font.Height)+16);
+        int width=Math.Max(42,measured.Width+22);
+        b.AutoSize=false;b.Padding=new Padding(8,0,8,0);
+        b.MinimumSize=new Size(width,height);
+        b.Size=new Size(Math.Max(original.Width,width),Math.Max(original.Height,height));
+        b.UseCompatibleTextRendering=false;
+    }
+    static void DrawDisabledButton(object sender,PaintEventArgs e){
+        var b=(Button)sender;if(b.Enabled)return;
+        var p=Colors;
+        using(var fill=new SolidBrush(p.Surface))e.Graphics.FillRectangle(fill,b.ClientRectangle);
+        using(var line=new Pen(p.Border))e.Graphics.DrawRectangle(line,0,0,b.Width-1,b.Height-1);
+        TextRenderer.DrawText(e.Graphics,b.Text,b.Font,b.ClientRectangle,p.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+    }
+    static void FillLastColumn(ListView list){
+        if(list.View!=View.Details||list.Columns.Count==0||list.ClientSize.Width<150)return;
+        int other=0;for(int i=0;i<list.Columns.Count-1;i++)other+=list.Columns[i].Width;
+        int width=list.ClientSize.Width-other-1;
+        if(width>=80&&width!=list.Columns[list.Columns.Count-1].Width)list.Columns[list.Columns.Count-1].Width=width;
     }
     static void Round(Control control,int radius){
         if(rounded.Add(control)){
@@ -162,6 +190,8 @@ internal static class Appearance {
         using(var pen=new Pen(p.Border))e.Graphics.DrawLine(pen,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);
     }
 }
+
+
 
 
 

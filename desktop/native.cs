@@ -158,7 +158,7 @@ internal class EditorForm:Form {
         var screen=NewScreen("Spieler","Online-Charaktere und gespeicherte Spieler bearbeiten");
         var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));screen.Controls.Add(grid);
         var live=Card();grid.Controls.Add(live,0,0);
-        var table=Grid(1,3,"surface");table.RowStyles.Add(new RowStyle(SizeType.Absolute,50));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));table.RowStyles.Add(new RowStyle(SizeType.Absolute,50));live.Controls.Add(table);
+        var table=Grid(1,3,"surface");table.RowStyles.Add(new RowStyle(SizeType.Absolute,60));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));table.RowStyles.Add(new RowStyle(SizeType.Absolute,60));live.Controls.Add(table);
         var head=Row();head.Controls.Add(LabelFor("Online-Spieler","heading"));Action(head,"Aktualisieren",async()=>await Run("players"),130);table.Controls.Add(head,0,0);
         players.Dock=DockStyle.Fill;players.BorderStyle=BorderStyle.None;players.SelectedIndexChanged+=(s,e)=>{if(players.SelectedItem!=null)fields["player"].Text=players.SelectedItem.ToString();};table.Controls.Add(players,0,1);
         var foot=Row();Action(foot,"Spieler live bearbeiten",OpenLive,220,true);table.Controls.Add(foot,0,2);players.DoubleClick+=async(s,e)=>await OpenLive();
@@ -182,7 +182,7 @@ internal class EditorForm:Form {
         var screen=NewScreen("Item-Katalog","Gegenstände aus dem Grundspiel und deinen Mods durchsuchen");
         var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,315));screen.Controls.Add(grid);
         var browsing=Card();grid.Controls.Add(browsing,0,0);var content=Grid(1,4,"surface");
-        content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));browsing.Controls.Add(content);
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute,58));content.RowStyles.Add(new RowStyle(SizeType.Absolute,58));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,58));browsing.Controls.Add(content);
         var searchRow=Row();searchRow.Controls.Add(LabelFor("Suche"));FieldInline(searchRow,"search","",270).TextChanged+=(s,e)=>{catalogSearchTimer.Stop();catalogSearchTimer.Start();};Action(searchRow,"Neu laden",LoadCatalog,110);content.Controls.Add(searchRow,0,0);
         var filters=Row();mods.Width=174;mods.DropDownStyle=ComboBoxStyle.DropDownList;mods.Items.AddRange(new object[]{"Grundspiel","Alle Mods"});mods.SelectedIndex=0;
         categories.Width=166;categories.DropDownStyle=ComboBoxStyle.DropDownList;categories.Items.Add("Alle Kategorien");categories.SelectedIndex=0;
@@ -224,7 +224,7 @@ internal class EditorForm:Form {
     }
     void CreateConsole(){
         var screen=NewScreen("Konsole","RCON-Befehle und Serverantworten");
-        var card=Card();screen.Controls.Add(card);var grid=Grid(1,2,"surface");grid.RowStyles.Add(new RowStyle(SizeType.Absolute,58));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));card.Controls.Add(grid);
+        var card=Card();screen.Controls.Add(card);var grid=Grid(1,2,"surface");grid.RowStyles.Add(new RowStyle(SizeType.Absolute,64));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));card.Controls.Add(grid);
         var command=Row();FieldInline(command,"command","",420);Action(command,"RCON senden",async()=>{if(Confirm("Befehl ausführen?"))await Run("console");},140,true);Action(command,"Protokoll leeren",async()=>{log.Clear();await Task.FromResult(0);},140);grid.Controls.Add(command,0,0);
         log.Dock=DockStyle.Fill;log.Multiline=true;log.ReadOnly=true;log.ScrollBars=ScrollBars.Vertical;log.Tag="console";grid.Controls.Add(log,0,1);
     }
@@ -233,7 +233,7 @@ internal class EditorForm:Form {
         var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));screen.Controls.Add(grid);
         var style=Card();grid.Controls.Add(style,0,0);var f=Stack(style);Heading(f,"Erscheinungsbild");Note(f,"Wähle ein Theme, eine Akzentfarbe und die passende Textgröße. Änderungen gelten sofort.",330);
         f.Controls.Add(LabelFor("Theme"));var theme=new ComboBox(){Width=310,DropDownStyle=ComboBoxStyle.DropDownList};theme.Items.AddRange(new object[]{"Graphit","Oliv","Mitternacht","Hell"});theme.SelectedItem=Appearance.Current.Theme;f.Controls.Add(theme);
-        var swatches=new FlowLayoutPanel(){Width=310,Height=132,WrapContents=true,Tag="surface",Margin=new Padding(0,4,0,9)};foreach(string name in new[]{"Graphit","Black","Oliv","Mitternacht","Hell"}){var preview=new Button(){Text=name,Tag="swatch:"+name,Width=146,Height=37,Margin=new Padding(2,2,4,3)};preview.Click+=(sender,e)=>theme.SelectedItem=name;swatches.Controls.Add(preview);}f.Controls.Add(swatches);
+        var swatches=new FlowLayoutPanel(){Width=310,Height=154,WrapContents=true,Tag="surface",Margin=new Padding(0,4,0,9)};foreach(string name in new[]{"Graphit","Black","Oliv","Mitternacht","Hell"}){var preview=new Button(){Text=name,Tag="swatch:"+name,Width=146,Height=37,Margin=new Padding(2,2,4,3)};preview.Click+=(sender,e)=>theme.SelectedItem=name;swatches.Controls.Add(preview);}f.Controls.Add(swatches);
         f.Controls.Add(LabelFor("Schriftgröße"));var fontSize=new NumericUpDown(){Width=310,Minimum=9,Maximum=13,Value=Appearance.Current.FontSize};f.Controls.Add(fontSize);
         f.Controls.Add(LabelFor("Abstände & Item-Icons"));var density=new ComboBox(){Width=310,DropDownStyle=ComboBoxStyle.DropDownList};density.Items.AddRange(new object[]{"Kompakt","Komfortabel","Groß"});density.SelectedItem=Appearance.Current.Density;f.Controls.Add(density);
         Action(f,"Akzentfarbe wählen",async()=>{using(var picker=new ColorDialog(){Color=Appearance.Colors.Accent,FullOpen=true})if(picker.ShowDialog(this)==DialogResult.OK){Appearance.Current.Accent=ColorTranslator.ToHtml(picker.Color);SaveAppearance();ApplyAppearance();}await Task.FromResult(0);},310);
@@ -407,11 +407,11 @@ internal sealed class LivePlayerForm : Form {
     int offset;
     public LivePlayerForm(EditorForm parent,string name,Func<string,Task<string>> command,string display=null){
         Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);editor=parent;player=name;bridge=command;Text=(player.StartsWith("@")?"Offline-Charakter bearbeiten – ":"Live-Spieler bearbeiten – ")+(display??player);Size=new Size(1010,680);MinimumSize=new Size(780,520);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
-        var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=46,Padding=new Padding(8),WrapContents=true};
+        var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=64,MinimumSize=new Size(0,60),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};
         kind.DropDownStyle=ComboBoxStyle.DropDownList;kind.Items.AddRange(new object[]{"Inventar","Skills","Traits","Gesundheit"});kind.SelectedIndex=0;kind.Width=170;top.Controls.Add(kind);Button load=new Button(){Text="Daten laden",Width=110,Height=29};top.Controls.Add(load);pageLabel.Text="Seite 1";pageLabel.AutoSize=true;top.Controls.Add(pageLabel);previous.Text="‹";next.Text="›";previous.Width=40;next.Width=40;top.Controls.Add(previous);top.Controls.Add(next);savePlayer.Text="Spieler speichern";savePlayer.Width=145;savePlayer.Visible=!player.StartsWith("@");top.Controls.Add(savePlayer);
 
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.BackColor=Color.FromArgb(28,36,30);list.ForeColor=Color.WhiteSmoke;list.HideSelection=false;
-        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=94,Padding=new Padding(8),WrapContents=true};bottom.Controls.Add(valueLabel);value.Width=105;bottom.Controls.Add(value);apply.Text="Anwenden";apply.Width=125;remove.Text="Item entfernen";remove.Width=125;heal.Text="Ganzkörper heilen";heal.Width=145;bottom.Controls.Add(apply);bottom.Controls.Add(remove);add.Text="Item hinzufügen";add.Width=130;bottom.Controls.Add(add);bottom.Controls.Add(heal);bulk.Width=180;bulk.Height=30;bottom.Controls.Add(bulk);bottom.Controls.Add(removeNegatives);bottom.SetFlowBreak(removeNegatives,true);message.AutoSize=true;message.MaximumSize=new Size(800,0);message.Text=player.StartsWith("@")?"Offline-Änderungen werden im gespeicherten Charakter hinterlegt. Der Spieler muss offline bleiben.":"Anfragen laufen über die bestehende RCON-Verbindung.";bottom.Controls.Add(message);
+        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=112,MinimumSize=new Size(0,96),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};bottom.Controls.Add(valueLabel);value.Width=105;bottom.Controls.Add(value);apply.Text="Anwenden";apply.Width=125;remove.Text="Item entfernen";remove.Width=125;heal.Text="Ganzkörper heilen";heal.Width=145;bottom.Controls.Add(apply);bottom.Controls.Add(remove);add.Text="Item hinzufügen";add.Width=130;bottom.Controls.Add(add);bottom.Controls.Add(heal);bulk.Width=180;bulk.Height=30;bottom.Controls.Add(bulk);bottom.Controls.Add(removeNegatives);bottom.SetFlowBreak(removeNegatives,true);message.AutoSize=true;message.MaximumSize=new Size(800,0);message.Text=player.StartsWith("@")?"Offline-Änderungen werden im gespeicherten Charakter hinterlegt. Der Spieler muss offline bleiben.":"Anfragen laufen über die bestehende RCON-Verbindung.";bottom.Controls.Add(message);bottom.SizeChanged+=(sender,e)=>message.MaximumSize=new Size(Math.Max(180,bottom.ClientSize.Width-24),0);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
         savePlayer.Click+=async(s,e)=>{
             if(busy)return;busy=true;savePlayer.Enabled=false;
@@ -464,7 +464,7 @@ internal sealed class LivePlayerForm : Form {
         list.Columns.Clear();list.SmallImageList=kind.SelectedIndex==0?inventoryIcons:null;populatingTraits=true;try{list.CheckBoxes=kind.SelectedIndex==2;}finally{populatingTraits=false;}string[][] cols={new[]{"Item","Typ","Zustand","Maximum","Ausgerüstet","ID"},new[]{"ID","Skill","Level","XP"},new[]{"Trait","Trait-Kosten","ID"},new[]{"ID","Körperteil","Gesundheit","Blutung / Infektion (gesamt)","Biss","Kratzer","Wundinfektion"}};
         foreach(string c in cols[kind.SelectedIndex])list.Columns.Add(c,c=="ID"?110:c=="Typ"?190:c=="Item"||c=="Trait"||c=="Skill"||c=="Körperteil"?180:105);
         value.Enabled=kind.SelectedIndex!=3;value.Visible=valueLabel.Visible=apply.Visible=kind.SelectedIndex!=2;remove.Visible=add.Visible=kind.SelectedIndex==0;heal.Visible=kind.SelectedIndex==3;bulk.Visible=kind.SelectedIndex==1||kind.SelectedIndex==2;removeNegatives.Visible=kind.SelectedIndex==2;bulk.Text=Localization.T(kind.SelectedIndex==1?"Alle Skills auf MAX":"Alle Traits auf true");
-        apply.Text=Localization.T(new[]{"Zustand setzen","Level setzen","Trait true/false","Körperteil heilen"}[kind.SelectedIndex]);previous.Visible=next.Visible=pageLabel.Visible=kind.SelectedIndex==0;
+        apply.Text=Localization.T(new[]{"Zustand setzen","Level setzen","Trait true/false","Körperteil heilen"}[kind.SelectedIndex]);Appearance.FitButton(apply);Appearance.FitButton(bulk);previous.Visible=next.Visible=pageLabel.Visible=kind.SelectedIndex==0;
     }
     string Encode(string data){return data.Length==0?"-":Convert.ToBase64String(Encoding.UTF8.GetBytes(data)).TrimEnd('=').Replace('+','-').Replace('/','_');}
     async Task<string[]> Send(string action,string key,string v){
@@ -526,12 +526,12 @@ internal sealed class SavedPlayersForm : Form {
     int offset;bool busy;
     public SavedPlayersForm(EditorForm parent,Func<string,Task<string>> command){
         Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);editor=parent;bridge=command;Text="Gespeicherte Charaktere der laufenden Welt";Size=new Size(850,570);MinimumSize=new Size(650,420);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
-        var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=47,Padding=new Padding(8)};
+        var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=64,MinimumSize=new Size(0,60),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};
         reload.Text="Aktualisieren";reload.Width=125;prev.Text="‹";prev.Width=45;next.Text="›";next.Width=45;page.AutoSize=true;page.Margin=new Padding(8,7,0,0);
         top.Controls.Add(reload);top.Controls.Add(prev);top.Controls.Add(next);top.Controls.Add(page);
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.BackColor=Color.FromArgb(28,36,30);list.ForeColor=Color.WhiteSmoke;list.HideSelection=false;
         foreach(var c in new[]{"ID","Benutzername","Charakter","Slot","Status"})list.Columns.Add(c,c=="ID"||c=="Slot"?65:c=="Status"?115:250);
-        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=75,Padding=new Padding(8)};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);
+        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=88,MinimumSize=new Size(0,72),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);bottom.SizeChanged+=(sender,e)=>message.MaximumSize=new Size(Math.Max(180,bottom.ClientSize.Width-24),0);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
         reload.Click+=async(s,e)=>await LoadSaved();prev.Click+=async(s,e)=>{if(!busy){offset=Math.Max(0,offset-100);await LoadSaved();}};next.Click+=async(s,e)=>{if(!busy){offset+=100;await LoadSaved();}};
         open.Click+=(s,e)=>OpenSelected();list.DoubleClick+=(s,e)=>OpenSelected();
@@ -577,7 +577,7 @@ internal sealed class CatalogPickerForm : Form {
     public CatalogPickerForm(EditorForm editor){
         owner=editor;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
         Text="Item aus Katalog hinzufügen";Size=new Size(880,650);MinimumSize=new Size(680,480);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
-        var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=48,Padding=new Padding(8),WrapContents=false};
+        var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=64,MinimumSize=new Size(0,60),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};
         top.Controls.Add(new Label(){Text="Suche",AutoSize=true,Margin=new Padding(3,8,3,3)});
         search.Width=260;top.Controls.Add(search);
         mods.Width=220;mods.DropDownStyle=ComboBoxStyle.DropDownList;mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");
@@ -585,7 +585,7 @@ internal sealed class CatalogPickerForm : Form {
         mods.SelectedIndex=0;top.Controls.Add(mods);
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;list.BackColor=Color.FromArgb(28,36,30);list.ForeColor=Color.WhiteSmoke;list.SmallImageList=images;
         list.Columns.Add("Item",250);list.Columns.Add("Mod",170);list.Columns.Add("Kategorie",130);list.Columns.Add("Item-ID",230);
-        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=88,Padding=new Padding(8),WrapContents=true};
+        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=112,MinimumSize=new Size(0,96),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};
         prev.Text="Zurück";prev.Width=90;next.Text="Weiter";next.Width=90;count.AutoSize=true;count.Margin=new Padding(8,7,0,0);
         bottom.Controls.Add(prev);bottom.Controls.Add(next);bottom.Controls.Add(count);bottom.SetFlowBreak(count,true);
         bottom.Controls.Add(new Label(){Text="Ausgewählte Item-ID",AutoSize=true,Margin=new Padding(3,8,3,3)});itemId.Width=260;bottom.Controls.Add(itemId);
@@ -633,6 +633,7 @@ internal sealed class CatalogPickerForm : Form {
         }
     }
 }
+
 
 
 

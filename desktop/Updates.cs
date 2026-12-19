@@ -23,7 +23,7 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.16";
+    internal const string DesktopVersion="0.17";
     internal const string BundledServerVersion="0.12";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";
@@ -124,14 +124,14 @@ internal sealed class ServerInstallForm:Form {
     readonly Button install=new Button(),export=new Button(),scan=new Button(),checkVersion=new Button();
     bool busy;
     public ServerInstallForm(EditorUpdates updates,string serverHost,Func<string,Task<string>> bridgeCommand){
-        this.updates=updates;bridge=bridgeCommand;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Server-JAR installieren";Size=new Size(650,570);MinimumSize=new Size(600,520);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
+        this.updates=updates;bridge=bridgeCommand;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Server-JAR installieren";Size=new Size(740,730);MinimumSize=new Size(660,660);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
         var table=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=2,RowCount=9};
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        for(int i=0;i<7;i++)table.RowStyles.Add(new RowStyle(SizeType.Absolute,43));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute,49));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        for(int i=0;i<6;i++)table.RowStyles.Add(new RowStyle(SizeType.Absolute,49));table.RowStyles.Add(new RowStyle(SizeType.Absolute,104));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute,62));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         Field(table,0,"AMP SFTP-Host",host,serverHost);Field(table,1,"SFTP-Port",port,"2234");Field(table,2,"SFTP-Benutzer",user,"");Field(table,3,"SFTP-Passwort",password,"");password.UseSystemPasswordChar=true;
         Field(table,4,"Remote-Verzeichnis",folder,"/");Field(table,5,"SSH-Host-Fingerabdruck",fingerprint,"");
-        scan.Text="Fingerabdruck anzeigen";scan.Width=180;scan.Click+=async(s,e)=>await Scan();var tools=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};tools.Controls.Add(scan);checkVersion.Text="Server-Version prüfen";checkVersion.Width=170;tools.Controls.Add(checkVersion);checkVersion.Click+=async(s,e)=>await CheckServerVersion();table.Controls.Add(tools,1,6);
+        scan.Text="Fingerabdruck anzeigen";scan.Width=180;scan.Click+=async(s,e)=>await Scan();var tools=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};tools.Controls.Add(scan);checkVersion.Text="Server-Version prüfen";checkVersion.Width=170;tools.Controls.Add(checkVersion);tools.WrapContents=true;checkVersion.Click+=async(s,e)=>await CheckServerVersion();table.Controls.Add(tools,1,6);
         var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);table.Controls.Add(buttons,0,7);table.SetColumnSpan(buttons,2);
         status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die AMP-Dateimanager-Zugangsdaten und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,8);table.SetColumnSpan(status,2);
         Controls.Add(table);
@@ -239,6 +239,8 @@ internal sealed class ServerInstallForm:Form {
         }
     }
 }
+
+
 
 
 

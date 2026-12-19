@@ -32,3 +32,6 @@ Version 0.15 bietet sechs Ansichten, vier Themes, eigene Akzentfarben, einstellb
 ## Version 0.16
 Black Mode, abgerundete Elemente, frei wählbare Hintergrund-, Text- und Akzentfarben, Deutsch/Englisch und optional automatische Editor-Updates. Bei Änderungen des lokal installierten Steam-Builds wird der Item-Katalog aktualisiert. Der Editor greift beim Start nicht auf die Welt zu; Server-Spielupdates werden weiterhin über AMP verwaltet. Die verzögerte Suche, bedarfsabhängige Icon-Darstellung und begrenzte Textur-Cache-Größe reduzieren die lokale Last.
 
+## Version 0.17
+Adaptive Knopfgrößen, mitwachsende Dialogleisten und kontrastreiche deaktivierte Knöpfe. Tabellenkopf in den Dialogen passt sich an die verfügbare Breite an.
+
