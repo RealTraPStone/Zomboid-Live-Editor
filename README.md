@@ -35,3 +35,5 @@ Black Mode, abgerundete Elemente, frei wählbare Hintergrund-, Text- und Akzentf
 ## Version 0.17
 Adaptive Knopfgrößen, mitwachsende Dialogleisten und kontrastreiche deaktivierte Knöpfe. Tabellenkopf in den Dialogen passt sich an die verfügbare Breite an.
 
+Version 0.18 ergänzt responsive Such- und Filterleisten für besonders schmale Fenster und große Schrift.
+

@@ -183,11 +183,22 @@ internal class EditorForm:Form {
         var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,315));screen.Controls.Add(grid);
         var browsing=Card();grid.Controls.Add(browsing,0,0);var content=Grid(1,4,"surface");
         content.RowStyles.Add(new RowStyle(SizeType.Absolute,58));content.RowStyles.Add(new RowStyle(SizeType.Absolute,58));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,58));browsing.Controls.Add(content);
-        var searchRow=Row();searchRow.Controls.Add(LabelFor("Suche"));FieldInline(searchRow,"search","",270).TextChanged+=(s,e)=>{catalogSearchTimer.Stop();catalogSearchTimer.Start();};Action(searchRow,"Neu laden",LoadCatalog,110);content.Controls.Add(searchRow,0,0);
+                var searchRow=Row();var searchLabel=LabelFor("Suche");searchRow.Controls.Add(searchLabel);var searchInput=FieldInline(searchRow,"search","",270);searchInput.TextChanged+=(s,e)=>{catalogSearchTimer.Stop();catalogSearchTimer.Start();};var reloadCatalog=Action(searchRow,"Neu laden",LoadCatalog,110);
+        searchRow.Layout+=(sender,e)=>{
+            int fit=Math.Max(100,Math.Min(270,searchRow.ClientSize.Width-searchLabel.Width-reloadCatalog.Width-34));
+            if(searchInput.Width!=fit)searchInput.Width=fit;
+        };
+        content.Controls.Add(searchRow,0,0);
         var filters=Row();mods.Width=174;mods.DropDownStyle=ComboBoxStyle.DropDownList;mods.Items.AddRange(new object[]{"Grundspiel","Alle Mods"});mods.SelectedIndex=0;
         categories.Width=166;categories.DropDownStyle=ComboBoxStyle.DropDownList;categories.Items.Add("Alle Kategorien");categories.SelectedIndex=0;
         mods.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};categories.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};
-        filters.Controls.Add(mods);filters.Controls.Add(categories);Action(filters,"Liste / Raster",async()=>{Appearance.Current.Grid=!Appearance.Current.Grid;SaveAppearance();ApplyAppearance();RenderCatalog();await Task.FromResult(0);},130);content.Controls.Add(filters,0,1);
+                filters.Controls.Add(mods);filters.Controls.Add(categories);var viewToggle=Action(filters,"Liste / Raster",async()=>{Appearance.Current.Grid=!Appearance.Current.Grid;SaveAppearance();ApplyAppearance();RenderCatalog();await Task.FromResult(0);},130);
+        filters.Layout+=(sender,e)=>{
+            int fit=Math.Max(92,Math.Min(174,(filters.ClientSize.Width-viewToggle.Width-32)/2));
+            if(mods.Width!=fit)mods.Width=fit;
+            if(categories.Width!=fit)categories.Width=fit;
+        };
+        content.Controls.Add(filters,0,1);
         catalog.Dock=DockStyle.Fill;catalog.View=View.Details;catalog.FullRowSelect=true;catalog.HideSelection=false;catalog.MultiSelect=false;catalog.BorderStyle=BorderStyle.None;catalog.SmallImageList=icons;catalog.LargeImageList=icons;
         catalog.Columns.Add("Item",260);catalog.Columns.Add("Mod",170);catalog.Columns.Add("Kategorie",145);catalog.Columns.Add("Item-ID",260);catalog.SelectedIndexChanged+=async(s,e)=>await PreviewSelection();catalog.Resize+=(s,e)=>ResizeCatalogColumns();
         content.Controls.Add(catalog,0,2);
@@ -633,6 +644,7 @@ internal sealed class CatalogPickerForm : Form {
         }
     }
 }
+
 
 
 
