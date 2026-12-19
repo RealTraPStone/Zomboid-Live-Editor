@@ -23,7 +23,7 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.20";
+    internal const string DesktopVersion="0.21";
     internal const string BundledServerVersion="0.12";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";
@@ -129,11 +129,11 @@ internal sealed class ServerInstallForm:Form {
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         for(int i=0;i<6;i++)table.RowStyles.Add(new RowStyle(SizeType.Absolute,49));table.RowStyles.Add(new RowStyle(SizeType.Absolute,104));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute,62));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        Field(table,0,"AMP SFTP-Host",host,serverHost);Field(table,1,"SFTP-Port",port,"2234");Field(table,2,"SFTP-Benutzer",user,"");Field(table,3,"SFTP-Passwort",password,"");password.UseSystemPasswordChar=true;
+        Field(table,0,"SFTP-Host",host,serverHost);Field(table,1,"SFTP-Port",port,"22");Field(table,2,"SFTP-Benutzer",user,"");Field(table,3,"SFTP-Passwort",password,"");password.UseSystemPasswordChar=true;
         Field(table,4,"Remote-Verzeichnis",folder,"/");Field(table,5,"SSH-Host-Fingerabdruck",fingerprint,"");
         scan.Text="Fingerabdruck anzeigen";scan.Width=180;scan.Click+=async(s,e)=>await Scan();var tools=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};tools.Controls.Add(scan);checkVersion.Text="Server-Version prüfen";checkVersion.Width=170;tools.Controls.Add(checkVersion);tools.WrapContents=true;checkVersion.Click+=async(s,e)=>await CheckServerVersion();table.Controls.Add(tools,1,6);
         var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);table.Controls.Add(buttons,0,7);table.SetColumnSpan(buttons,2);
-        status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die AMP-Dateimanager-Zugangsdaten und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,8);table.SetColumnSpan(status,2);
+        status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die SFTP-Zugangsdaten des Servers und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,8);table.SetColumnSpan(status,2);
         Controls.Add(table);
         export.Click+=async(s,e)=>await Export();install.Click+=async(s,e)=>await Install();Appearance.Apply(this);
     }
@@ -200,7 +200,7 @@ internal sealed class ServerInstallForm:Form {
         try{
             var options=ReadOptions(false);Working(true);status.Text="Ermittle SSH-Fingerabdruck …";
             string result=await Task.Run(()=>{object config;using(var session=Session(options,out config))return Convert.ToString(Call(session,"ScanFingerprint",config,"SHA-256"));});
-            fingerprint.Text=result;status.Text="Gefundener Fingerabdruck eingetragen. Vor Installation mit der vertrauenswürdigen AMP-/SSH-Hostangabe abgleichen.";
+            fingerprint.Text=result;status.Text="Gefundener Fingerabdruck eingetragen. Vor Installation mit der vertrauenswürdigen SSH-Hostangabe abgleichen.";
         }catch(Exception e){status.Text=e.Message;}
         finally{Working(false);}
     }
@@ -213,7 +213,7 @@ internal sealed class ServerInstallForm:Form {
                 string version=await updates.PrepareServerJar(temp);
                 status.Text="Übertrage Server-JAR "+version+" per SFTP …";
                 await Task.Run(()=>Upload(options,temp));
-                status.Text="Server-JAR "+version+" installiert. AMP-Server neu starten. Beim ersten Setup zusätzlich -javaagent:ZomboidLiveEditorServer.jar setzen.";
+                status.Text="Server-JAR "+version+" installiert. Dedicated Server neu starten. Beim ersten Setup zusätzlich -javaagent:ZomboidLiveEditorServer.jar setzen.";
             }finally{try{File.Delete(temp);}catch{}}
         }catch(Exception e){status.Text=e.Message;}
         finally{Working(false);}

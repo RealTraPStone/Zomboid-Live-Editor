@@ -6,7 +6,7 @@ Windows-Editor für Project Zomboid Build 42 mit RCON, lokalem Item-Katalog und 
 
 Die aktuelle EXE aus GitHub Releases herunterladen und starten. RCON-Host, Port und Passwort eingeben. Verbindungsdaten können mit Windows-DPAPI verschlüsselt gespeichert werden.
 
-Die Server-JAR kann im Editor unter **Server-JAR installieren** heruntergeladen oder über AMP-SFTP installiert werden. Für SFTP ist WinSCP nötig. Die Server-JAR liegt im Hauptverzeichnis der AMP-Instanz; unter Additional Java Startup Parameters muss `-javaagent:ZomboidLiveEditorServer.jar` gesetzt sein. Anschließend den Dedicated Server neu starten.
+Die Server-JAR kann im Editor unter **Server-JAR installieren** heruntergeladen oder über SFTP installiert werden. Für SFTP ist WinSCP nötig. Die Server-JAR liegt im Arbeitsverzeichnis des Dedicated Servers. In den Java-Startargumenten muss `-javaagent:ZomboidLiveEditorServer.jar` gesetzt sein. Anschließend den Dedicated Server neu starten.
 
 Der Editor prüft beim Start auf neuere Versionsnummern und zeigt die Verfügbarkeit im Protokoll an. Über **Updates überprüfen** wird das aktuelle stabile Release geladen, per SHA-256 geprüft, die EXE ausgetauscht und das Programm neu gestartet.
 
@@ -30,7 +30,7 @@ Die Server-Erweiterung wurde gegen die Klassen von Build 42.23.0 und mit simulie
 Version 0.15 bietet sechs Ansichten, vier Themes, eigene Akzentfarben, einstellbare Schriftgröße, Item-Icon-Größe, Listen- und Rasteransicht sowie eine frei wählbare Startansicht. Die Darstellung wird lokal gespeichert.
 
 ## Version 0.16
-Black Mode, abgerundete Elemente, frei wählbare Hintergrund-, Text- und Akzentfarben, Deutsch/Englisch und optional automatische Editor-Updates. Bei Änderungen des lokal installierten Steam-Builds wird der Item-Katalog aktualisiert. Der Editor greift beim Start nicht auf die Welt zu; Server-Spielupdates werden weiterhin über AMP verwaltet. Die verzögerte Suche, bedarfsabhängige Icon-Darstellung und begrenzte Textur-Cache-Größe reduzieren die lokale Last.
+Black Mode, abgerundete Elemente, frei wählbare Hintergrund-, Text- und Akzentfarben, Deutsch/Englisch und optional automatische Editor-Updates. Bei Änderungen des lokal installierten Steam-Builds wird der Item-Katalog aktualisiert. Der Editor greift beim Start nicht auf die Welt zu; Server-Spielupdates werden über die Hosting-Plattform oder SteamCMD verwaltet. Die verzögerte Suche, bedarfsabhängige Icon-Darstellung und begrenzte Textur-Cache-Größe reduzieren die lokale Last.
 
 ## Version 0.17
 Adaptive Knopfgrößen, mitwachsende Dialogleisten und kontrastreiche deaktivierte Knöpfe. Tabellenkopf in den Dialogen passt sich an die verfügbare Breite an.

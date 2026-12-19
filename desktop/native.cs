@@ -149,7 +149,7 @@ internal class EditorForm:Form {
         Metric(metrics,0,"Online-Spieler",playerMetric);Metric(metrics,1,"Grundspiel-Items",catalogMetric);Metric(metrics,2,"Erkannte Mods",modMetric);
         var content=Grid(2,1);content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,53));content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,47));layout.Controls.Add(content,0,1);
         var conn=Card();content.Controls.Add(conn,0,0);var f=Stack(conn);Heading(f,"Serververbindung");
-        Note(f,"Verwalte deinen AMP Dedicated Server über RCON.",355);
+        Note(f,"Verwalte deinen Project-Zomboid-Dedicated-Server über RCON.",355);
         Field(f,"host","Server-IP / Host","127.0.0.1",340);Field(f,"port","RCON-Port","27015",340);Field(f,"password","RCON-Passwort","",340).UseSystemPasswordChar=true;
         Action(f,"Verbinden & Spieler laden",async()=>await Run("players"),340,true);
         Action(f,"Verbindung speichern",async()=>await Profile("POST"),340);
@@ -383,7 +383,6 @@ internal class EditorForm:Form {
         var autoGame=new CheckBox(){Text="Spieldateien automatisch prüfen",Checked=Appearance.Current.AutoGameCheck,AutoSize=true};a.Controls.Add(autoGame);
         localGameStatus.Text="Steam-Spieldateien";localGameStatus.MaximumSize=new Size(286,0);localGameStatus.AutoSize=true;localGameStatus.Tag="muted";a.Controls.Add(localGameStatus);
         Action(a,"Spielversion prüfen",async()=>await CheckGameFiles(true),286);
-        Action(a,"AMP öffnen",async()=>{string h=fields["host"].Text.Trim();if(!Regex.IsMatch(h,@"^[A-Za-z0-9.:-]+$"))throw new Exception("Ungültiger Host");Process.Start(new ProcessStartInfo("http://"+h+":8080"){UseShellExecute=true});await Task.FromResult(0);},286);
         language.SelectedIndexChanged+=(sender,e)=>{Appearance.Current.Language=language.SelectedIndex==1?"en":"de";SaveAppearance();ApplyAppearance();if(url!=null&&!scanning){var reload=LoadCatalog();}};
         autoEditor.CheckedChanged+=(sender,e)=>{Appearance.Current.AutoEditorUpdate=autoEditor.Checked;SaveAppearance();};
         autoGame.CheckedChanged+=(sender,e)=>{Appearance.Current.AutoGameCheck=autoGame.Checked;SaveAppearance();gameUpdateTimer.Enabled=autoGame.Checked;};
@@ -470,7 +469,7 @@ internal class EditorForm:Form {
                 var check=StartupUpdateCheck();
             }
             if(build!="")lastGameBuild=build;
-            if(show)MessageBox.Show(localGameStatus.Text+"\n"+(Appearance.Current.Language=="en"?"Dedicated server updates are managed by AMP.":"Dedicated-Server-Updates werden in AMP verwaltet."),Text);
+            if(show)MessageBox.Show(localGameStatus.Text+"\n"+(Appearance.Current.Language=="en"?"Install dedicated server updates using your hosting platform or SteamCMD.":"Installiere Dedicated-Server-Updates über deine Hosting-Plattform oder SteamCMD."),Text);
         }catch(Exception e){if(show)MessageBox.Show(e.Message,Text);}
         finally{gameChecking=false;}
     }
@@ -654,7 +653,7 @@ internal sealed class LivePlayerForm : Form {
         foreach(var part in new[]{player,action,key,v})if(part.Contains("\n")||part.Contains("\r"))throw new Exception("Ungültige Eingabe.");
         string result=await bridge("zle1 "+action+" "+Encode(player)+" "+Encode(key)+" "+Encode(v));
         await Task.Delay(1050);
-        if(!result.StartsWith("ZLE1 "))throw new Exception("Server-Erweiterung antwortet nicht. AMP-Startargument und Server-Log prüfen.");
+        if(!result.StartsWith("ZLE1 "))throw new Exception("Server-Erweiterung antwortet nicht. Java-Startargument und Server-Log prüfen.");
         string[] fields=result.Split(new[]{' '},3);
         if(fields.Length!=3)throw new Exception("Ungültige Serverantwort.");
         string decoded=Encoding.UTF8.GetString(Convert.FromBase64String(fields[2]));
