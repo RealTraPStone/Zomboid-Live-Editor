@@ -62,7 +62,7 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.20");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.21");
             if(parts.length!=5)return response(false,"Invalid request");
             long now=System.nanoTime(),previous=last.get();if((previous!=0&&now-previous<750_000_000L)||!last.compareAndSet(previous,now))return response(false,"Wait one second");
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
@@ -532,6 +532,7 @@ public final class Bridge {
             if(updated.length==0)throw new IllegalStateException("Empty character data");
             // Revalidate the serialized data with the game's own loader before any database write.
             Object verified=loadDetached(updated,version,slot,false);
+            if(revive)validateRevivalHealth(verified);
             if(restored>=0&&allInventoryItems(verified).size()!=restored)throw new IOException("Restored inventory failed save validation");
             RevivalZone zone=radius>0?new RevivalZone(id,currentWorld,user,split,slot,coordinate(verified,"getX"),coordinate(verified,"getY"),coordinate(verified,"getZ"),radius):null;
             if(online(user,split))throw new IllegalStateException("Character reconnected; edit cancelled");
@@ -552,14 +553,48 @@ public final class Bridge {
     }
     private static String reviveDetached(Object player)throws Exception{
         Object body=call(player,"getBodyDamage");
+        // Fire and sedative effects are saved independently of body-part damage.
+        if(Boolean.TRUE.equals(call(player,"isOnFire")))call(player,"StopBurning");
+        call(player,"setAsleep",false);
+        call(player,"setForceWakeUpTime",-1.0f);
+        call(player,"resetSleepingPillsTaken");
+        call(player,"setSleepingTabletEffect",0.0f);
+        call(player,"setSleepingTabletDelta",0.0f);
         call(body,"RestoreToFullHealth");
+        Object stats=call(player,"getStats");
+        call(stats,"resetStats");
+        for(String stat:new String[]{"ZOMBIE_INFECTION","ZOMBIE_FEVER","POISON","FOOD_SICKNESS","SICKNESS","HUNGER","THIRST","PAIN"})
+            call(stats,"set",field("zombie.characters.CharacterStat",stat),0.0f);
+        call(body,"setInfected",false);
+        call(body,"setIsFakeInfected",false);
+        call(body,"setInfectionTime",-1.0f);
+        call(body,"setInfectionMortalityDuration",-1.0f);
+        call(body,"setBurntToDeath",false);
         call(player,"setHealth",100.0f);
         call(player,"setOnDeathDone",false);
         call(player,"setOnKillDone",false);
         call(player,"setReanim",false);
-        call(body,"calculateOverallHealth");
-        if(Boolean.TRUE.equals(call(player,"isDead")))throw new IllegalStateException("Character could not be revived");
+        call(player,"setReanimateTimer",0.0f);
+        call(player,"setDeathDragDown",false);
+        validateRevivalHealth(player);
         return "Character revived";
+    }
+    private static void validateRevivalHealth(Object player)throws Exception{
+        Object body=call(player,"getBodyDamage");
+        call(body,"calculateOverallHealth");
+        double health=((Number)call(body,"getOverallBodyHealth")).doubleValue();
+        if(!(health>=99.99)||Boolean.TRUE.equals(call(player,"isDead"))||Boolean.TRUE.equals(call(player,"isOnFire"))||
+            Boolean.TRUE.equals(call(body,"IsInfected"))||Boolean.TRUE.equals(call(body,"IsFakeInfected"))||
+            number(call(player,"getSleepingPillsTaken"))!=0)
+            throw new IllegalStateException("Revival health validation failed; character data was not changed");
+        Object stats=call(player,"getStats");
+        for(String stat:new String[]{"ZOMBIE_INFECTION","ZOMBIE_FEVER","POISON","FOOD_SICKNESS","SICKNESS","HUNGER","THIRST","PAIN"})
+            if(((Number)call(stats,"get",field("zombie.characters.CharacterStat",stat))).floatValue()!=0.0f)
+                throw new IllegalStateException("Revival stat validation failed: "+stat);
+        for(Object part:list(call(body,"getBodyParts")))
+            if(!(((Number)call(part,"getHealth")).floatValue()>=99.99f)||Boolean.TRUE.equals(call(part,"bitten"))||
+                Boolean.TRUE.equals(call(part,"bleeding"))||Boolean.TRUE.equals(call(part,"IsInfected")))
+                throw new IllegalStateException("Revival wound validation failed; character data was not changed");
     }
     private static String bulk(Object player,String action,boolean offline)throws Exception{
         Object xp=call(player,"getXp");

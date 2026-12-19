@@ -63,3 +63,5 @@ Version 0.32: Optional zombie clearance (radius 1–300 tiles, default 100) and 
 
 Version 0.33: Wider inventory action buttons for online and offline players, with full Add item, Remove item and Set condition labels in German and English.
 
+Version 0.34: Revival clears persistent fire, sleep and sedative effects, poison, infection, sickness and wounds. Full body health and restored inventory are validated after the character is serialized and reloaded before the database transaction commits. Requires server bridge v0.21 and a server restart.
+
