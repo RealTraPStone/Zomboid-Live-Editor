@@ -23,7 +23,7 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.28";
+    internal const string DesktopVersion="0.29";
     internal const string BundledServerVersion="0.17";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";
@@ -122,16 +122,20 @@ internal sealed class ServerInstallForm:Form {
     readonly Func<string,Task<string>> bridge;
     readonly TextBox host=new TextBox(),port=new TextBox(),user=new TextBox(),password=new TextBox(),fingerprint=new TextBox(),folder=new TextBox();
     readonly Label status=new Label();
-    readonly Button install=new Button(),export=new Button(),scan=new Button(),checkVersion=new Button(),copyArgument=new Button();
+    readonly Button install=new Button(),export=new Button(),scan=new Button(),checkVersion=new Button(),copyArgument=new Button(),saveSftp=new Button(),deleteSftp=new Button();
     readonly TextBox startupArgument=new TextBox(){ReadOnly=true};
+    static readonly string SftpProfileDirectory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZomboidLiveEditor","SftpProfiles");
+    static readonly byte[] SftpEntropy=Encoding.UTF8.GetBytes("ZomboidLiveEditor.SftpProfile.v1");
+    readonly string profilePath,defaultHost;
     bool busy;
-    public ServerInstallForm(EditorUpdates updates,string serverHost,Func<string,Task<string>> bridgeCommand){
-        this.updates=updates;bridge=bridgeCommand;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Server-JAR installieren";Size=new Size(740,810);MinimumSize=new Size(660,750);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
+    public ServerInstallForm(EditorUpdates updates,string serverHost,Func<string,Task<string>> bridgeCommand):this(updates,serverHost,bridgeCommand,""){}
+    public ServerInstallForm(EditorUpdates updates,string serverHost,Func<string,Task<string>> bridgeCommand,string rconPort){
+        this.updates=updates;bridge=bridgeCommand;defaultHost=serverHost;profilePath=SftpProfilePath(serverHost,rconPort);Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Server-JAR installieren";Size=new Size(740,865);MinimumSize=new Size(660,800);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
         var table=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=2,RowCount=10};
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute,128));
         for(int i=0;i<6;i++)table.RowStyles.Add(new RowStyle(SizeType.Absolute,49));table.RowStyles.Add(new RowStyle(SizeType.Absolute,104));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute,62));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute,108));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var startup=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=new Padding(3,0,3,7)};
         startup.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));startup.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,160));startup.RowStyles.Add(new RowStyle(SizeType.Absolute,25));startup.RowStyles.Add(new RowStyle(SizeType.Absolute,50));startup.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var title=new Label(){Text="Java-Startargument",AutoSize=true,Tag="section"};startup.Controls.Add(title,0,0);startup.SetColumnSpan(title,2);
@@ -141,16 +145,17 @@ internal sealed class ServerInstallForm:Form {
         Field(table,1,"SFTP-Host",host,serverHost);Field(table,2,"SFTP-Port",port,"22");Field(table,3,"SFTP-Benutzer",user,"");Field(table,4,"SFTP-Passwort",password,"");password.UseSystemPasswordChar=true;
         Field(table,5,"Remote-Verzeichnis",folder,"/");Field(table,6,"SSH-Host-Fingerabdruck",fingerprint,"");
         scan.Text="Fingerabdruck anzeigen";scan.Width=180;scan.Click+=async(s,e)=>await Scan();var tools=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};tools.Controls.Add(scan);checkVersion.Text="Server-Version prüfen";checkVersion.Width=170;tools.Controls.Add(checkVersion);tools.WrapContents=true;checkVersion.Click+=async(s,e)=>await CheckServerVersion();table.Controls.Add(tools,1,7);
-        var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);table.Controls.Add(buttons,0,8);table.SetColumnSpan(buttons,2);
+        var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=true};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);buttons.SetFlowBreak(install,true);
+        saveSftp.Text="SFTP-Daten speichern";saveSftp.Width=200;deleteSftp.Text="SFTP-Daten löschen";deleteSftp.Width=200;buttons.Controls.Add(saveSftp);buttons.Controls.Add(deleteSftp);table.Controls.Add(buttons,0,8);table.SetColumnSpan(buttons,2);
         status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die SFTP-Zugangsdaten des Servers und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,9);table.SetColumnSpan(status,2);
         Controls.Add(table);
-        export.Click+=async(s,e)=>await Export();install.Click+=async(s,e)=>await Install();Appearance.Apply(this);
+        export.Click+=async(s,e)=>await Export();install.Click+=async(s,e)=>await Install();saveSftp.Click+=(s,e)=>SaveProfile();deleteSftp.Click+=(s,e)=>{if(MessageBox.Show(Localization.T("Gespeicherte SFTP-Daten löschen?"),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes)DeleteProfile();};LoadProfile();Appearance.Apply(this);
     }
     void Field(TableLayoutPanel table,int row,string name,TextBox input,string value){
         table.Controls.Add(new Label(){Text=name,AutoSize=true,Margin=new Padding(3,9,3,3)},0,row);
         input.Text=value;input.Dock=DockStyle.Fill;input.BackColor=Color.FromArgb(32,40,34);input.ForeColor=Color.WhiteSmoke;input.BorderStyle=BorderStyle.FixedSingle;input.Margin=new Padding(3,7,3,7);table.Controls.Add(input,1,row);
     }
-    void Working(bool value){busy=value;install.Enabled=export.Enabled=scan.Enabled=checkVersion.Enabled=!value;}
+    void Working(bool value){busy=value;install.Enabled=export.Enabled=scan.Enabled=checkVersion.Enabled=saveSftp.Enabled=deleteSftp.Enabled=!value;}
     async Task CheckServerVersion(){
         if(busy)return;Working(true);
         try{
@@ -171,7 +176,36 @@ internal sealed class ServerInstallForm:Form {
             finally{try{File.Delete(temp);}catch{}Working(false);}
         }
     }
-    sealed class SftpOptions {public string Host,User,Password,Fingerprint,Folder;public int Port;}
+    sealed class SftpOptions {public SftpOptions(){}public string Host,User,Password,Fingerprint,Folder;public int Port;}
+    static string SftpProfilePath(string serverHost,string rconPort){
+        string key=(serverHost??"").Trim().ToLowerInvariant()+"\n"+(rconPort??"").Trim();
+        using(var sha=SHA256.Create())return Path.Combine(SftpProfileDirectory,String.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(key)).Select(b=>b.ToString("x2")))+".dpapi");
+    }
+    static void WriteProfile(string file,SftpOptions options){
+        string json=new JavaScriptSerializer().Serialize(options);
+        byte[] encrypted=ProtectedData.Protect(Encoding.UTF8.GetBytes(json),SftpEntropy,DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(Path.GetDirectoryName(file));string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(encrypted,0,encrypted.Length);output.Flush(true);}if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);}
+        finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    static SftpOptions ReadProfile(string file){
+        if(!File.Exists(file))return null;if(new FileInfo(file).Length>65536)throw new IOException("Ungültiges SFTP-Profil.");
+        byte[] plain=ProtectedData.Unprotect(File.ReadAllBytes(file),SftpEntropy,DataProtectionScope.CurrentUser);
+        var options=new JavaScriptSerializer().Deserialize<SftpOptions>(Encoding.UTF8.GetString(plain));
+        if(options==null||options.Port<1||options.Port>65535||String.IsNullOrWhiteSpace(options.Host))throw new IOException("Ungültiges SFTP-Profil.");return options;
+    }
+    void LoadProfile(){
+        try{var saved=ReadProfile(profilePath);if(saved==null)return;host.Text=saved.Host;port.Text=saved.Port.ToString();user.Text=saved.User;password.Text=saved.Password;fingerprint.Text=saved.Fingerprint;folder.Text=saved.Folder;status.Text=Localization.T("Gespeicherte SFTP-Verbindung geladen.");}
+        catch{status.Text=Localization.T("SFTP-Profil konnte nicht geladen werden.");}
+    }
+    void SaveProfile(){
+        try{WriteProfile(profilePath,ReadOptions(false));status.Text=Localization.T("SFTP-Daten verschlüsselt gespeichert.");}
+        catch(Exception e){status.Text=Localization.T("SFTP-Daten konnten nicht gespeichert werden.")+" "+e.Message;}
+    }
+    void DeleteProfile(){
+        try{File.Delete(profilePath);host.Text=defaultHost;port.Text="22";user.Clear();password.Clear();fingerprint.Clear();folder.Text="/";status.Text=Localization.T("Gespeicherte SFTP-Daten gelöscht.");}
+        catch{status.Text=Localization.T("SFTP-Daten konnten nicht gelöscht werden.");}
+    }
     SftpOptions ReadOptions(bool requireFingerprint){
         int p;if(!Int32.TryParse(port.Text,out p)||p<1||p>65535)throw new ArgumentException("Ungültiger SFTP-Port.");
         if(String.IsNullOrWhiteSpace(host.Text)||String.IsNullOrWhiteSpace(user.Text)||String.IsNullOrWhiteSpace(password.Text))throw new ArgumentException("SFTP-Host, Benutzer und Passwort eingeben.");
@@ -223,6 +257,7 @@ internal sealed class ServerInstallForm:Form {
                 status.Text="Übertrage Server-JAR "+version+" per SFTP …";
                 await Task.Run(()=>Upload(options,temp));
                 status.Text="Server-JAR "+version+" installiert. Dedicated Server neu starten. Beim ersten Setup zusätzlich "+EditorUpdates.JavaStartupArgument+" setzen.";
+                try{WriteProfile(profilePath,options);status.Text+=" "+Localization.T("SFTP-Daten verschlüsselt gespeichert.");}catch{status.Text+=" "+Localization.T("SFTP-Daten konnten nicht gespeichert werden.");}
             }finally{try{File.Delete(temp);}catch{}}
         }catch(Exception e){status.Text=e.Message;}
         finally{Working(false);}

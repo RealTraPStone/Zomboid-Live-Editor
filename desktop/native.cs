@@ -160,7 +160,7 @@ internal class EditorForm:Form {
         var maintenance=Card();content.Controls.Add(maintenance,1,0);var m=Stack(maintenance);Heading(m,"Server & Wartung");
         Note(m,"Spielstand sichern und installierte Server-Erweiterung verwalten.",340);
         Action(m,"Spielstand speichern",async()=>{if(Confirm("Spielstand speichern?"))await Run("save");},320,true);
-        Action(m,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},320);
+        Action(m,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand,fields["port"].Text.Trim()))dialog.ShowDialog(this);await Task.FromResult(0);},320);
         Action(m,"Updates überprüfen",CheckAndInstallUpdate,320);
         Action(m,"Spieler verwalten",async()=>{ShowScreen("Spieler");await Task.FromResult(0);},320);
         Action(m,"Item-Katalog öffnen",async()=>{ShowScreen("Item-Katalog");await Task.FromResult(0);},320);
@@ -424,7 +424,7 @@ internal class EditorForm:Form {
         var prefs=Card();grid.Controls.Add(prefs,1,0);var a=Stack(prefs);Heading(a,"Darstellung");
         a.Controls.Add(LabelFor("Startansicht"));var start=new ComboBox(){Width=286,DropDownStyle=ComboBoxStyle.DropDownList};start.Items.AddRange(new object[]{"Übersicht","Item-Katalog","Spieler","Werkzeuge","Konsole","Einstellungen"});start.SelectedItem=start.Items.Contains(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";a.Controls.Add(start);
         a.Controls.Add(LabelFor("Sprache"));var language=new ComboBox(){Width=286,DropDownStyle=ComboBoxStyle.DropDownList};language.Items.AddRange(new object[]{"Deutsch","English"});language.SelectedIndex=Appearance.Current.Language=="en"?1:0;a.Controls.Add(language);var gridMode=new CheckBox(){Text="Item-Katalog als Raster anzeigen",Checked=Appearance.Current.Grid,AutoSize=true,Margin=new Padding(2,15,0,12)};a.Controls.Add(gridMode);
-        Heading(a,"Programm");Action(a,"Updates überprüfen",CheckAndInstallUpdate,286,true);Action(a,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},286);
+        Heading(a,"Programm");Action(a,"Updates überprüfen",CheckAndInstallUpdate,286,true);Action(a,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand,fields["port"].Text.Trim()))dialog.ShowDialog(this);await Task.FromResult(0);},286);
                 Note(a,"Die gewählte Darstellung bleibt bei einem Neustart und bei Updates erhalten.",285);
         Heading(a,"Version & Updates");
         var autoEditor=new CheckBox(){Text="Editor automatisch aktualisieren",Checked=Appearance.Current.AutoEditorUpdate,AutoSize=true};a.Controls.Add(autoEditor);

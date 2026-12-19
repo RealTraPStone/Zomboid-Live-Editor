@@ -55,3 +55,5 @@ Version 0.27: Fix Black Mode selection and persistence by sharing the same theme
 
 Version 0.28: Tools fetch the authoritative vehicle registry from the connected server and revalidate each spawn. Vanilla and mod vehicles are matched with local game files; model and skin previews are rendered on demand from local FBX meshes, stock body parts and wheels where available, with vehicle-specific diagrams or skin textures as fallbacks. Server-only mods without local assets remain listed without an image. No vehicle artwork is included in the repository. Requires server bridge v0.17.
 
+Version 0.29: SFTP host, port, username, password, remote directory and SSH fingerprint can be saved using Windows DPAPI. Profiles are scoped to each configured RCON host and port and restored in the server installer. Successful SFTP installation also saves the profile.
+
