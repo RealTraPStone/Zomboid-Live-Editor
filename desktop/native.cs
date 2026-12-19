@@ -704,7 +704,7 @@ internal sealed class SavedPlayersForm : Form {
     readonly EditorForm editor;
     readonly ListView list=new ListView();
     readonly Label message=new Label(),page=new Label();
-    readonly Button prev=new Button(),next=new Button(),open=new Button(),reload=new Button();
+    readonly Button prev=new Button(),next=new Button(),open=new Button(),reload=new Button(),revive=new Button();
     int offset;bool busy;
     public SavedPlayersForm(EditorForm parent,Func<string,Task<string>> command){
         Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);editor=parent;bridge=command;Text="Gespeicherte Charaktere der laufenden Welt";Size=new Size(850,570);MinimumSize=new Size(650,420);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
@@ -713,12 +713,37 @@ internal sealed class SavedPlayersForm : Form {
         top.Controls.Add(reload);top.Controls.Add(prev);top.Controls.Add(next);top.Controls.Add(page);
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.BackColor=Color.FromArgb(28,36,30);list.ForeColor=Color.WhiteSmoke;list.HideSelection=false;
         foreach(var c in new[]{"ID","Benutzername","Charakter","Slot","Status"})list.Columns.Add(c,c=="ID"||c=="Slot"?65:c=="Status"?115:250);
-        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=88,MinimumSize=new Size(0,72),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);bottom.SizeChanged+=(sender,e)=>message.MaximumSize=new Size(Math.Max(180,bottom.ClientSize.Width-24),0);
+        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=88,MinimumSize=new Size(0,72),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);revive.Text="Charakter wiederbeleben";revive.Width=210;bottom.Controls.Add(revive);bottom.SetFlowBreak(revive,true);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);bottom.SizeChanged+=(sender,e)=>message.MaximumSize=new Size(Math.Max(180,bottom.ClientSize.Width-24),0);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
         reload.Click+=async(s,e)=>await LoadSaved();prev.Click+=async(s,e)=>{if(!busy){offset=Math.Max(0,offset-100);await LoadSaved();}};next.Click+=async(s,e)=>{if(!busy){offset+=100;await LoadSaved();}};
         open.Click+=(s,e)=>OpenSelected();list.DoubleClick+=(s,e)=>OpenSelected();
-        list.SelectedIndexChanged+=(s,e)=>open.Enabled=list.SelectedItems.Count>0&&list.SelectedItems[0].SubItems[4].Text=="Offline";
-        Appearance.Apply(this);Shown+=async(s,e)=>await LoadSaved();open.Enabled=false;
+        list.SelectedIndexChanged+=(s,e)=>UpdateActions();revive.Click+=async(s,e)=>await ReviveSelected();
+        Appearance.Apply(this);Shown+=async(s,e)=>await LoadSaved();UpdateActions();
+    }
+    void UpdateActions(){
+        string state=list.SelectedItems.Count>0?list.SelectedItems[0].SubItems[4].Text:"";
+        open.Enabled=!busy&&state=="Offline";
+        revive.Enabled=!busy&&state=="Dead";
+    }
+    async Task ReviveSelected(){
+        if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].SubItems[4].Text!="Dead")return;
+        var selected=list.SelectedItems[0];
+        if(MessageBox.Show(Localization.T("Diesen Charakter wiederbeleben? Der Spieler muss ausgeloggt bleiben und kann anschließend erneut beitreten.")+"\n"+selected.SubItems[2].Text,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        busy=true;reload.Enabled=false;UpdateActions();
+        bool success=false;
+        try{
+            string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes("@"+selected.Text)).TrimEnd('=').Replace('+','-').Replace('/','_');
+            string result=await bridge("zle1 revive "+encoded+" - -");
+            string[] reply=result.Split(new[]{' '},3);
+            if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Server-Erweiterung v0.14 oder neuer erforderlich."));
+            string decoded=Encoding.UTF8.GetString(Convert.FromBase64String(reply[2]));
+            if(reply[1]!="OK")throw new Exception(decoded);
+            success=true;
+        }catch(Exception e){message.Text=e.Message;}
+        await Task.Delay(1050);
+        if(IsDisposed)return;
+        busy=false;reload.Enabled=true;UpdateActions();
+        if(success){await LoadSaved();if(!IsDisposed)message.Text=Localization.T("Charakter wiederbelebt. Der Spieler kann sich erneut verbinden.");}
     }
     void OpenSelected(){
         if(busy||list.SelectedItems.Count==0)return;
@@ -726,7 +751,7 @@ internal sealed class SavedPlayersForm : Form {
         using(var dialog=new LivePlayerForm(editor,"@"+selected.Text,bridge,selected.SubItems[1].Text+" / "+selected.SubItems[2].Text))dialog.ShowDialog(this);
     }
     async Task LoadSaved(){
-        if(busy)return;busy=true;reload.Enabled=false;open.Enabled=false;message.Text=Localization.T("Charakterliste wird gelesen …");
+        if(busy)return;busy=true;reload.Enabled=false;UpdateActions();message.Text=Localization.T("Charakterliste wird gelesen …");
         try{
             string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(offset.ToString())).TrimEnd('=').Replace('+','-').Replace('/','_');
             string result=await bridge("zle1 roster c2VydmVy - "+encoded);
@@ -739,7 +764,7 @@ internal sealed class SavedPlayersForm : Form {
             }
             page.Text=Localization.T("Seite")+" "+(offset/100+1);next.Enabled=list.Items.Count==100;prev.Enabled=offset>0;message.Text=list.Items.Count+" "+Localization.T("gespeicherte Charaktere. Wähle einen Offline-Charakter.");
         }catch(Exception e){message.Text=e.Message;}
-        await Task.Delay(1050);busy=false;reload.Enabled=true;
+        await Task.Delay(1050);busy=false;reload.Enabled=true;UpdateActions();
     }
 }
 

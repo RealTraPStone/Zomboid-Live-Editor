@@ -43,3 +43,5 @@ Version 0.20: Tools now feature clickable online players, localized skill lists,
 
 Version 0.22: Item quantity from 1 to 100 in the catalog and online/offline inventory picker. Bulk inventory edits require server bridge v0.13.
 
+Version 0.23: Revive saved dead characters while the server is running. The player must disconnect first and the character record must still exist. The original data is backed up; saved skills, traits and inventory are retained, and health restored. Items no longer present in the record cannot be recovered. Requires bridge v0.14.
+

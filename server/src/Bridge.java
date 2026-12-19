@@ -40,7 +40,7 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.13");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.14");
             if(parts.length!=5)return response(false,"Invalid request");
             long now=System.nanoTime();if(last!=0&&now-last<750_000_000L)return response(false,"Wait one second");last=now;
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
@@ -135,13 +135,13 @@ public final class Bridge {
             try(PreparedStatement p=c.prepareStatement("SELECT id,username,name,playerIndex,isDead,splitUsername FROM networkPlayers WHERE world=? ORDER BY username,playerIndex,id LIMIT 100 OFFSET ?")){
                 p.setString(1,world());p.setInt(2,offset);
                 try(ResultSet r=p.executeQuery()){
-                    while(r.next()){String user=Objects.toString(r.getString(2),""),split=Objects.toString(r.getString(6),"");String state=r.getBoolean(5)?"Dead":online(user,split)?"Online":"Offline";rows.add(row(r.getInt(1),user,r.getString(3),r.getInt(4),state));}
+                    while(r.next()){String user=Objects.toString(r.getString(2),""),split=Objects.toString(r.getString(6),"");boolean connected=online(user,split);String state=r.getBoolean(5)?(connected?"Dead online":"Dead"):connected?"Online":"Offline";rows.add(row(r.getInt(1),user,r.getString(3),r.getInt(4),state));}
                 }
             }
         }
         return String.join("\n",rows);
     }
-    private static Object loadDetached(byte[] data,int version,int slot)throws Exception{
+    private static Object loadDetached(byte[] data,int version,int slot,boolean allowDead)throws Exception{
         Class<?> worldType=type("zombie.iso.IsoWorld");Object w=worldType.getField("instance").get(null);
         Object cell=worldType.getField("currentCell").get(w);
         Object player=type("zombie.characters.IsoPlayer").getConstructor(type("zombie.iso.IsoCell")).newInstance(cell);
@@ -149,7 +149,7 @@ public final class Bridge {
             player.getClass().getField("serverPlayerIndex").setInt(player,slot);
             call(player,"load",ByteBuffer.wrap(data),version);
             player.getClass().getField("remote").setBoolean(player,true);
-            if(Boolean.TRUE.equals(call(player,"isDead")))throw new IllegalStateException("Character dead");
+            if(!allowDead&&Boolean.TRUE.equals(call(player,"isDead")))throw new IllegalStateException("Character dead");
             return player;
         }finally{
             // The object is only used for serialization, never added to the active player collection.
@@ -173,43 +173,56 @@ public final class Bridge {
     }
     private static String offlineExecute(int id,String action,String key,String value)throws Exception{
         if(id<=0)throw new IllegalArgumentException("Invalid character ID");
+        boolean revive=action.equals("revive");
         boolean read=Set.of("inventory","skills","traits","health").contains(action);
-        if(!read&&!Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
+        if(!read&&!revive&&!Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
         Object db=database();
         synchronized(db){
             Connection c=connection(db);
             String currentWorld=world(),user,split,steam;
-            int version,slot;byte[] original;
+            int version,slot;boolean dead;byte[] original;
             try(PreparedStatement p=c.prepareStatement("SELECT username,splitUsername,steamid,playerIndex,worldversion,isDead,data FROM networkPlayers WHERE id=? AND world=?")){
                 p.setInt(1,id);p.setString(2,currentWorld);
                 try(ResultSet r=p.executeQuery()){
                     if(!r.next())throw new IllegalArgumentException("Character not found");
                     user=Objects.toString(r.getString(1),"");split=Objects.toString(r.getString(2),"");steam=Objects.toString(r.getString(3),"");slot=r.getInt(4);version=r.getInt(5);
-                    if(r.getBoolean(6))throw new IllegalStateException("Character is dead");
+                    dead=r.getBoolean(6);
+                    if(dead!=revive)throw new IllegalStateException(dead?"Character is dead":"Character is already alive");
                     original=r.getBytes(7);
                 }
             }
             if(user.isEmpty()||online(user,split))throw new IllegalStateException("Character online; use live editor");
             noPending(db,user,split,steam);
             if(original==null||original.length==0||original.length>1048576||version!=number(stat("zombie.iso.IsoWorld","getWorldVersion")))throw new IllegalStateException("Unsupported or outdated character data");
-            Object player=loadDetached(original,version,slot);
-            String result=execute(player,action,key,value,true);
+            Object player=loadDetached(original,version,slot,revive);
+            String result=revive?reviveDetached(player):execute(player,action,key,value,true);
             if(read)return result;
             byte[] updated=serialize(player);
             if(updated.length==0)throw new IllegalStateException("Empty character data");
             // Revalidate the serialized data with the game's own loader before any database write.
-            loadDetached(updated,version,slot);
+            loadDetached(updated,version,slot,false);
             if(online(user,split))throw new IllegalStateException("Character reconnected; edit cancelled");
             noPending(db,user,split,steam);
             backup(id,version,original);
             Savepoint savepoint=c.setSavepoint();
-            try(PreparedStatement p=c.prepareStatement("UPDATE networkPlayers SET data=? WHERE id=? AND world=? AND worldversion=? AND COALESCE(isDead,0)=0 AND data=?")){
-                p.setBytes(1,updated);p.setInt(2,id);p.setString(3,currentWorld);p.setInt(4,version);p.setBytes(5,original);
+            try(PreparedStatement p=c.prepareStatement("UPDATE networkPlayers SET data=?,isDead=0 WHERE id=? AND world=? AND worldversion=? AND COALESCE(isDead,0)=? AND data=?")){
+                p.setBytes(1,updated);p.setInt(2,id);p.setString(3,currentWorld);p.setInt(4,version);p.setBoolean(5,dead);p.setBytes(6,original);
                 if(p.executeUpdate()!=1)throw new IllegalStateException("Character record changed; reload");
                 c.commit();
             }catch(Exception e){try{c.rollback(savepoint);}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
-            return "Saved offline; applies at next login";
+            return revive?"Character revived; applies at next login":"Saved offline; applies at next login";
         }
+    }
+    private static String reviveDetached(Object player)throws Exception{
+        Object body=call(player,"getBodyDamage");
+        call(body,"RestoreToFullHealth");
+        call(player,"setHealth",100.0f);
+        call(player,"setOnDeathDone",false);
+        call(player,"setOnKillDone",false);
+        call(player,"setReanim",false);
+        call(body,"calculateOverallHealth");
+        if(Boolean.TRUE.equals(call(player,"isDead")))throw new IllegalStateException("Character could not be revived");
+        return "Character revived";
     }
     private static String bulk(Object player,String action,boolean offline)throws Exception{
         Object xp=call(player,"getXp");
