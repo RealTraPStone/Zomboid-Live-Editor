@@ -5,11 +5,25 @@ import java.util.*;
 import java.sql.*;
 import java.nio.*;
 import java.nio.file.*;
+import java.io.*;
+import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class Bridge {
     private static final AtomicLong last=new AtomicLong();
     private static final String SERVER="zombie.network.GameServer";
+    private static final Set<Object> capturedPlayers=Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<Path> capturedDeaths=new LinkedHashSet<>();
+    private static final int DEATH_MAGIC=0x5a4c4432, MAX_CHARACTER=1048576;
+    private static final ClassValue<Boolean> humanPlayers=new ClassValue<Boolean>(){
+        protected Boolean computeValue(Class<?> candidate){
+            for(Class<?> c=candidate;c!=null;c=c.getSuperclass()){
+                if(c.getName().equals("zombie.characters.animals.IsoAnimal"))return false;
+                if(c.getName().equals("zombie.characters.IsoPlayer"))return true;
+            }
+            return false;
+        }
+    };
     private static Class<?> type(String name)throws Exception{return Class.forName(name);}
     private static Object field(String className,String name)throws Exception{return type(className).getField(name).get(null);}
     private static Class<?> boxed(Class<?> p){
@@ -41,7 +55,7 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.15");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.16");
             if(parts.length!=5)return response(false,"Invalid request");
             long now=System.nanoTime(),previous=last.get();if((previous!=0&&now-previous<750_000_000L)||!last.compareAndSet(previous,now))return response(false,"Wait one second");
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
@@ -165,6 +179,107 @@ public final class Bridge {
         call(player,"save",buffer);
         return Arrays.copyOf(buffer.array(),buffer.position());
     }
+    private static byte[] digest(byte[] data)throws Exception{return MessageDigest.getInstance("SHA-256").digest(data);}
+    private static Object member(Object target,String name)throws Exception{Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);}
+    private static String identity(Object value){return Objects.toString(value,"");}
+    private static byte[] deathIdentity(String user,String split,int slot,int version,String character)throws Exception{
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(data)){out.writeUTF(world());out.writeUTF(user);out.writeUTF(split);out.writeInt(slot);out.writeInt(version);out.writeUTF(character);}
+        return digest(data.toByteArray());
+    }
+    private static Path deathFile(String user,int slot)throws Exception{
+        if(user.isEmpty()||slot<0||slot>=4)throw new IllegalArgumentException("Invalid death backup identity");
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(data)){out.writeUTF(world());out.writeUTF(user);out.writeInt(slot);}
+        String key=Base64.getUrlEncoder().withoutPadding().encodeToString(digest(data.toByteArray()));
+        Object fs=field("zombie.ZomboidFileSystem","instance");
+        return Paths.get((String)call(fs,"getCurrentSaveDir"),"zle-death-backups",key+".bin");
+    }
+    private static final class DeathSnapshot{
+        final byte[] data,bound,identity;final int count;
+        DeathSnapshot(byte[] data,byte[] bound,byte[] identity,int count){this.data=data;this.bound=bound;this.identity=identity;this.count=count;}
+        boolean unbound(){return Arrays.equals(bound,new byte[32]);}
+    }
+    private static DeathSnapshot readDeath(Path file)throws Exception{
+        if(!Files.isRegularFile(file)||Files.size(file)>MAX_CHARACTER+128)return null;
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
+            if(in.readInt()!=DEATH_MAGIC)throw new IOException("Invalid death backup");
+            int count=in.readInt(),length=in.readInt();if(count<0||count>100000||length<1||length>MAX_CHARACTER)throw new IOException("Invalid death backup length");
+            byte[] bound=new byte[32],identity=new byte[32],hash=new byte[32],data=new byte[length];in.readFully(bound);in.readFully(identity);in.readFully(hash);in.readFully(data);
+            if(in.read()!=-1||!MessageDigest.isEqual(hash,digest(data)))throw new IOException("Death backup checksum mismatch");
+            return new DeathSnapshot(data,bound,identity,count);
+        }
+    }
+    private static void writeDeath(Path file,DeathSnapshot snapshot)throws Exception{
+        Files.createDirectories(file.getParent());Path temp=Files.createTempFile(file.getParent(),"death-",".tmp");
+        try{
+            try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))){
+                out.writeInt(DEATH_MAGIC);out.writeInt(snapshot.count);out.writeInt(snapshot.data.length);out.write(snapshot.bound);out.write(snapshot.identity);out.write(digest(snapshot.data));out.write(snapshot.data);
+            }
+            try{Files.move(temp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
+            catch(AtomicMoveNotSupportedException e){Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING);}
+        }finally{Files.deleteIfExists(temp);}
+    }
+    private static List<Object> allInventoryItems(Object player)throws Exception{
+        List<Object> items=new ArrayList<>();Deque<Object> containers=new ArrayDeque<>();Set<Object> seen=Collections.newSetFromMap(new IdentityHashMap<>());
+        Class<?> nested=type("zombie.inventory.types.InventoryContainer");containers.add(call(player,"getInventory"));
+        while(!containers.isEmpty()){
+            Object container=containers.removeFirst();if(!seen.add(container))throw new IOException("Cyclic inventory");
+            for(Object item:list(call(container,"getItems"))){
+                if(items.size()>=100000)throw new IOException("Inventory too large for death backup");
+                items.add(item);if(nested.isInstance(item))containers.add(call(item,"getInventory"));
+            }
+        }
+        return items;
+    }
+    public static void captureDeath(Object player){
+        try{
+            if(player==null||!humanPlayers.get(player.getClass())||!Boolean.TRUE.equals(field(SERVER,"server")))return;
+            Field corpse=type("zombie.characters.IsoGameCharacter").getDeclaredField("diedBody");corpse.setAccessible(true);if(corpse.get(player)!=null)return;
+            synchronized(capturedPlayers){if(capturedPlayers.contains(player))return;}
+            Object connection=stat(SERVER,"getConnectionFromPlayer",player);if(connection==null)return;
+            String user=identity(call(connection,"getUserName")),split=identity(call(player,"getUsername"));int slot=number(call(player,"getIndex")),version=number(stat("zombie.iso.IsoWorld","getWorldVersion"));
+            try{Object connected=connection.getClass().getField("players").get(connection);if(connected!=null)for(int i=0;i<java.lang.reflect.Array.getLength(connected);i++)if(java.lang.reflect.Array.get(connected,i)==player){slot=i;break;}}catch(NoSuchFieldException ignored){}
+            Object descriptor=call(player,"getDescriptor");String character=identity(call(descriptor,"getForename"))+" "+identity(call(descriptor,"getSurname"));
+            Path file=deathFile(user,slot);byte[] identity=deathIdentity(user,split,slot,version,character);
+            synchronized(capturedDeaths){
+                Files.deleteIfExists(file);capturedDeaths.remove(file);
+                int count=allInventoryItems(player).size();byte[] snapshot=serialize(player);if(snapshot.length==0)throw new IOException("Empty death backup");
+                writeDeath(file,new DeathSnapshot(snapshot,new byte[32],identity,count));capturedDeaths.add(file);
+                if(capturedDeaths.size()>1024)capturedDeaths.remove(capturedDeaths.iterator().next());
+            }
+            synchronized(capturedPlayers){capturedPlayers.add(player);}
+            System.out.println("[ZLE] Death inventory checkpoint captured.");
+        }catch(Throwable e){System.err.println("[ZLE] Death inventory checkpoint failed: "+e);}
+    }
+    public static void bindDeathSave(Object data){
+        try{
+            boolean dead=Boolean.TRUE.equals(member(data,"isDead"));
+            if(!dead){
+                synchronized(capturedDeaths){
+                    if(capturedDeaths.isEmpty())return;
+                    Path file=deathFile(identity(member(data,"username")),number(member(data,"playerIndex")));
+                    if(capturedDeaths.contains(file)){DeathSnapshot snapshot=readDeath(file);if(snapshot!=null&&!snapshot.unbound())capturedDeaths.remove(file);}
+                }
+                return;
+            }
+            byte[] saved=(byte[])member(data,"buffer");if(saved==null||saved.length==0||saved.length>MAX_CHARACTER)return;
+            String user=identity(member(data,"username"));int slot=number(member(data,"playerIndex"));
+            Path file=deathFile(user,slot);byte[] identity=deathIdentity(user,identity(member(data,"splitUsername")),slot,number(member(data,"worldVersion")),identity(member(data,"playerName")));
+            synchronized(capturedDeaths){
+                DeathSnapshot snapshot=readDeath(file);if(snapshot==null||!MessageDigest.isEqual(snapshot.identity,identity)||(!snapshot.unbound()&&!capturedDeaths.contains(file)))return;
+                byte[] hash=digest(saved);if(MessageDigest.isEqual(snapshot.bound,hash))return;
+                writeDeath(file,new DeathSnapshot(snapshot.data,hash,snapshot.identity,snapshot.count));
+                if(snapshot.unbound())System.out.println("[ZLE] Death inventory ready for revival ("+snapshot.count+" items).");
+            }
+        }catch(Throwable e){System.err.println("[ZLE] Death save binding failed: "+e);}
+    }
+    private static int refreshRestoredItemIds(Object player,int expected)throws Exception{
+        List<Object> items=allInventoryItems(player);if(items.size()!=expected)throw new IOException("Death inventory incomplete; check installed mods");
+        Set<Integer> ids=new HashSet<>();for(Object item:items)ids.add(number(call(item,"getID")));
+        for(Object item:items){int id;do{id=number(stat("zombie.core.random.Rand","Next",2146250223))+1233423;}while(!ids.add(id));call(item,"setID",id);}
+        return items.size();
+    }
     private static void backup(int id,int version,byte[] original)throws Exception{
         Object fs=field("zombie.ZomboidFileSystem","instance");
         Path directory=Paths.get((String)call(fs,"getCurrentSaveDir"),"zle-backups");
@@ -174,15 +289,16 @@ public final class Bridge {
     }
     private static String offlineExecute(int id,String action,String key,String value)throws Exception{
         if(id<=0)throw new IllegalArgumentException("Invalid character ID");
-        boolean revive=action.equals("revive");
+        boolean requireInventory=action.equals("reviveWithInventory");
+        boolean revive=action.equals("revive")||requireInventory;
         boolean read=Set.of("inventory","skills","traits","health").contains(action);
         if(!read&&!revive&&!Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
         Object db=database();
         synchronized(db){
             Connection c=connection(db);
-            String currentWorld=world(),user,split,steam;
+            String currentWorld=world(),user,split,steam,character;
             int version,slot;boolean dead;byte[] original;
-            try(PreparedStatement p=c.prepareStatement("SELECT username,splitUsername,steamid,playerIndex,worldversion,isDead,data FROM networkPlayers WHERE id=? AND world=?")){
+            try(PreparedStatement p=c.prepareStatement("SELECT username,splitUsername,steamid,playerIndex,worldversion,isDead,data,name FROM networkPlayers WHERE id=? AND world=?")){
                 p.setInt(1,id);p.setString(2,currentWorld);
                 try(ResultSet r=p.executeQuery()){
                     if(!r.next())throw new IllegalArgumentException("Character not found");
@@ -190,18 +306,28 @@ public final class Bridge {
                     dead=r.getBoolean(6);
                     if(dead!=revive)throw new IllegalStateException(dead?"Character is dead":"Character is already alive");
                     original=r.getBytes(7);
+                    character=Objects.toString(r.getString(8),"");
                 }
             }
             if(user.isEmpty()||online(user,split))throw new IllegalStateException(revive?"Character connected; disconnect before reviving":"Character online; use live editor");
             noPending(db,user,split,steam);
             if(original==null||original.length==0||original.length>1048576||version!=number(stat("zombie.iso.IsoWorld","getWorldVersion")))throw new IllegalStateException("Unsupported or outdated character data");
-            Object player=loadDetached(original,version,slot,revive);
+            Path deathPath=null;DeathSnapshot snapshot=null;
+            if(revive){
+                deathPath=deathFile(user,slot);
+                synchronized(capturedDeaths){snapshot=readDeath(deathPath);}
+                if(snapshot!=null&&(!MessageDigest.isEqual(snapshot.identity,deathIdentity(user,split,slot,version,character))||!MessageDigest.isEqual(snapshot.bound,digest(original))||snapshot.unbound()))snapshot=null;
+                if(requireInventory&&snapshot==null)throw new IllegalStateException("No matching death inventory backup");
+            }
+            Object player=loadDetached(snapshot==null?original:snapshot.data,version,slot,revive);
+            int restored=snapshot==null?-1:refreshRestoredItemIds(player,snapshot.count);
             String result=revive?reviveDetached(player):execute(player,action,key,value,true);
             if(read)return result;
             byte[] updated=serialize(player);
             if(updated.length==0)throw new IllegalStateException("Empty character data");
             // Revalidate the serialized data with the game's own loader before any database write.
-            loadDetached(updated,version,slot,false);
+            Object verified=loadDetached(updated,version,slot,false);
+            if(restored>=0&&allInventoryItems(verified).size()!=restored)throw new IOException("Restored inventory failed save validation");
             if(online(user,split))throw new IllegalStateException("Character reconnected; edit cancelled");
             noPending(db,user,split,steam);
             backup(id,version,original);
@@ -211,7 +337,9 @@ public final class Bridge {
                 if(p.executeUpdate()!=1)throw new IllegalStateException("Character record changed; reload");
                 c.commit();
             }catch(Exception e){try{c.rollback(savepoint);}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
-            return revive?"Character revived; applies at next login":"Saved offline; applies at next login";
+            if(revive){if(deathPath!=null)synchronized(capturedDeaths){capturedDeaths.remove(deathPath);}
+                return restored>=0?"Character revived; inventory restored: "+restored+" items":"Character revived; no matching death inventory backup";}
+            return "Saved offline; applies at next login";
         }
     }
     private static String reviveDetached(Object player)throws Exception{

@@ -13,8 +13,18 @@ public final class Agent {
     }
     static final class Hook implements ClassFileTransformer {
         public byte[] transform(ClassLoader loader,String name,Class<?> redef,ProtectionDomain domain,byte[] bytes) {
-                        if("zombie/savefile/ServerPlayerDB".equals(name)){
-                try{byte[] result=lockDatabase(bytes);System.out.println("[ZLE] Character database coordination ready.");return result;}
+            if("zombie/characters/IsoGameCharacter".equals(name)){
+                try{
+                    byte[] result=wrapDeathHook(bytes,"Kill","(Lzombie/characters/IsoGameCharacter;Lzombie/inventory/types/HandWeapon;ZLzombie/characters/CharacterDiedListener;)V","captureDeath",new byte[]{0x2a,0x2b,0x2c,0x1d,0x19,0x04},5,5,0xb1);
+                    result=wrapDeathHook(result,"becomeCorpse","()Lzombie/iso/objects/IsoDeadBody;","captureDeath",new byte[]{0x2a},1,1,0xb0);
+                    System.out.println("[ZLE] Death inventory checkpoint ready.");return result;
+                }catch(Throwable e){System.err.println("[ZLE] Death inventory checkpoint unavailable: "+e);return null;}
+            }
+            if("zombie/savefile/ServerPlayerDB".equals(name)){
+                try{byte[] result=lockDatabase(bytes);System.out.println("[ZLE] Character database coordination ready.");
+                    try{result=wrapDeathHook(result,"serverUpdateNetworkCharacterInt","(Lzombie/savefile/ServerPlayerDB$NetworkCharacterData;)V","bindDeathSave",new byte[]{0x2a,0x2b},2,2,0xb1);System.out.println("[ZLE] Death save binding ready.");}
+                    catch(Throwable e){System.err.println("[ZLE] Death save binding unavailable: "+e);}
+                    return result;}
                 catch(Throwable e){System.err.println("[ZLE] Offline editing unavailable: "+e);return null;}
             }
             if(!"zombie/network/GameServer".equals(name))return null;
@@ -34,6 +44,48 @@ public final class Agent {
         for(int i=0;i<count;i++){in.readUnsignedShort();skip(in,in.readInt());}
     }
     private static int pos(byte[] bytes,DataInputStream in)throws IOException{return bytes.length-in.available();}
+    static byte[] wrapDeathHook(byte[] bytes,String method,String descriptor,String callback,byte[] loadArgs,int stack,int locals,int returnOpcode)throws IOException{
+        DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));
+        if(in.readInt()!=0xCAFEBABE)throw new IOException("Invalid class");
+        skip(in,4);int count=in.readUnsignedShort();if(count>65525)throw new IOException("Constant pool full");String[] utf=new String[count];
+        for(int i=1;i<count;i++){
+            switch(in.readUnsignedByte()){
+                case 1:utf[i]=in.readUTF();break;
+                case 3:case 4:skip(in,4);break;
+                case 5:case 6:skip(in,8);i++;break;
+                case 7:case 8:case 16:case 19:case 20:skip(in,2);break;
+                case 9:case 10:case 11:case 12:case 17:case 18:skip(in,4);break;
+                case 15:skip(in,3);break;
+                default:throw new IOException("Unknown constant-pool tag");
+            }
+        }
+        int poolEnd=pos(bytes,in);skip(in,2);int owner=in.readUnsignedShort();skip(in,2);skip(in,in.readUnsignedShort()*2);
+        int fields=in.readUnsignedShort();for(int i=0;i<fields;i++){skip(in,6);attributes(in);}
+        int methodsStart=pos(bytes,in),methods=in.readUnsignedShort(),start=-1,name=-1,desc=-1,access=0;
+        for(int i=0;i<methods;i++){
+            int offset=pos(bytes,in),flags=in.readUnsignedShort(),n=in.readUnsignedShort(),d=in.readUnsignedShort();
+            if(method.equals(utf[n])&&descriptor.equals(utf[d])&&(flags&0x508)==0){if(start>=0)throw new IOException("Duplicate hook target");start=offset;name=n;desc=d;access=flags;}
+            attributes(in);
+        }
+        int methodsEnd=pos(bytes,in);if(start<0)throw new IOException("Missing hook target "+method);
+        int originalName=count,bridgeName=count+1,bridgeClass=count+2,callbackName=count+3,callbackDesc=count+4,callbackType=count+5,callbackRef=count+6,originalType=count+7,originalRef=count+8,codeName=count+9;
+        ByteArrayOutputStream data=new ByteArrayOutputStream(bytes.length+256);DataOutputStream out=new DataOutputStream(data);
+        out.write(bytes,0,8);out.writeShort(count+10);out.write(bytes,10,poolEnd-10);
+        out.writeByte(1);out.writeUTF("zleOriginal"+method);
+        out.writeByte(1);out.writeUTF("zle/Bridge");out.writeByte(7);out.writeShort(bridgeName);
+        out.writeByte(1);out.writeUTF(callback);out.writeByte(1);out.writeUTF("(Ljava/lang/Object;)V");
+        out.writeByte(12);out.writeShort(callbackName);out.writeShort(callbackDesc);out.writeByte(10);out.writeShort(bridgeClass);out.writeShort(callbackType);
+        out.writeByte(12);out.writeShort(originalName);out.writeShort(desc);out.writeByte(10);out.writeShort(owner);out.writeShort(originalType);
+        out.writeByte(1);out.writeUTF("Code");
+        out.write(bytes,poolEnd,methodsStart-poolEnd);out.writeShort(methods+1);
+        out.write(bytes,methodsStart+2,start+2-(methodsStart+2));out.writeShort(originalName);out.write(bytes,start+4,methodsEnd-start-4);
+        out.writeShort(access);out.writeShort(name);out.writeShort(desc);out.writeShort(1);out.writeShort(codeName);
+        int codeLength=1+3+loadArgs.length+3+1;
+        out.writeInt(12+codeLength);out.writeShort(stack);out.writeShort(locals);out.writeInt(codeLength);
+        out.writeByte(callback.equals("bindDeathSave")?0x2b:0x2a);out.writeByte(0xb8);out.writeShort(callbackRef);
+        out.write(loadArgs);out.writeByte(0xb7);out.writeShort(originalRef);out.writeByte(returnOpcode);
+        out.writeShort(0);out.writeShort(0);out.write(bytes,methodsEnd,bytes.length-methodsEnd);return data.toByteArray();
+    }
     static byte[] lockDatabase(byte[] original)throws IOException{
         byte[] bytes=original.clone();
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));

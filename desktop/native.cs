@@ -762,20 +762,29 @@ internal sealed class SavedPlayersForm : Form {
         var selected=list.SelectedItems[0];
         if(MessageBox.Show(Localization.T("Diesen Charakter wiederbeleben? Der Spieler muss ausgeloggt bleiben und kann anschließend erneut beitreten.")+"\n"+selected.SubItems[2].Text,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
         busy=true;reload.Enabled=false;UpdateActions();
-        bool success=false;
+        bool success=false;string outcome="";
         try{
             string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes("@"+selected.Text)).TrimEnd('=').Replace('+','-').Replace('/','_');
-            string result=await bridge("zle1 revive "+encoded+" - -");
+            string result=await bridge("zle1 reviveWithInventory "+encoded+" - -");
             string[] reply=result.Split(new[]{' '},3);
-            if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Server-Erweiterung v0.14 oder neuer erforderlich."));
+            if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Server-Erweiterung v0.16 oder neuer erforderlich."));
             string decoded=Encoding.UTF8.GetString(Convert.FromBase64String(reply[2]));
+            if(reply[1]!="OK"&&decoded=="No matching death inventory backup"){
+                if(MessageBox.Show(Localization.T("Keine passende Inventarsicherung vorhanden. Charakter trotzdem ohne Inventarwiederherstellung wiederbeleben?"),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)throw new OperationCanceledException(Localization.T("Wiederbelebung abgebrochen."));
+                await Task.Delay(1050);
+                result=await bridge("zle1 revive "+encoded+" - -");reply=result.Split(new[]{' '},3);
+                if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Ungültige Serverantwort."));
+                decoded=Encoding.UTF8.GetString(Convert.FromBase64String(reply[2]));
+            }
+            if(reply[1]!="OK"&&decoded=="Unknown operation")throw new Exception(Localization.T("Server-Erweiterung v0.16 oder neuer erforderlich."));
             if(reply[1]!="OK")throw new Exception(decoded);
-            success=true;
+            var count=Regex.Match(decoded,@"inventory restored: (\d+) items");
+            outcome=count.Success?Localization.T("Charakter wiederbelebt. Inventar wiederhergestellt:")+" "+count.Groups[1].Value+" "+Localization.T("Items"):Localization.T("Charakter wiederbelebt. Keine Inventarsicherung vorhanden.");success=true;
         }catch(Exception e){message.Text=e.Message;}
         await Task.Delay(1050);
         if(IsDisposed)return;
         busy=false;reload.Enabled=true;UpdateActions();
-        if(success){await LoadSaved();if(!IsDisposed)message.Text=Localization.T("Charakter wiederbelebt. Der Spieler kann sich erneut verbinden.");}
+        if(success){await LoadSaved();if(!IsDisposed)message.Text=outcome;}
     }
     void OpenSelected(){
         if(busy||list.SelectedItems.Count==0)return;
