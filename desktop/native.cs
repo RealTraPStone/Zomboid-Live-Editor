@@ -828,7 +828,8 @@ internal sealed class SavedPlayersForm : Form {
             if(reply[1]!="OK"&&decoded=="Unknown operation")throw new Exception(Localization.T("Server-Erweiterung v0.16 oder neuer erforderlich."));
             if(reply[1]!="OK")throw new Exception(decoded);
             var count=Regex.Match(decoded,@"inventory restored: (\d+) items");
-            outcome=count.Success?Localization.T("Charakter wiederbelebt. Inventar wiederhergestellt:")+" "+count.Groups[1].Value+" "+Localization.T("Items"):Localization.T("Charakter wiederbelebt. Keine Inventarsicherung vorhanden.");success=true;
+            outcome=count.Success?Localization.T("Charakter wiederbelebt. Inventar wiederhergestellt:")+" "+count.Groups[1].Value+" "+Localization.T("Items"):Localization.T("Charakter wiederbelebt. Keine Inventarsicherung vorhanden.");
+            outcome+=" "+Localization.T(decoded.Contains("100m zombie clearance queued")?"Zombie-Bereinigung (100 m) vorgemerkt.":"Zombie-Bereinigung nicht verfügbar. Server-JAR v0.18 prüfen.");success=true;
         }catch(Exception e){message.Text=e.Message;}
         await Task.Delay(1050);
         if(IsDisposed)return;

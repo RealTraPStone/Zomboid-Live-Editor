@@ -57,3 +57,5 @@ Version 0.28: Tools fetch the authoritative vehicle registry from the connected 
 
 Version 0.29: SFTP host, port, username, password, remote directory and SSH fingerprint can be saved using Windows DPAPI. Profiles are scoped to each configured RCON host and port and restored in the server installer. Successful SFTP installation also saves the profile.
 
+Version 0.30: Revived characters receive a persisted, one-time zombie clearance in a 100-tile horizontal radius. Loaded zombies are removed through the game's admin removal routine (reanimated player zombies are killed normally to preserve their corpse inventory). Work is batched, nearest zombies first, and a short clearance window after the player reconnects handles newly materialized zombies. Unloaded chunks are not forced to load. Pending clearance survives a server restart. Requires server bridge v0.18.
+

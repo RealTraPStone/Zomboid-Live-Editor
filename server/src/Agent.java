@@ -5,6 +5,7 @@ import java.security.*;
 import java.util.*;
 
 public final class Agent {
+    static volatile boolean revivalProtectionHook;
     public static void premain(String args, Instrumentation inst) {
         try {
             inst.addTransformer(new Hook());
@@ -13,6 +14,10 @@ public final class Agent {
     }
     static final class Hook implements ClassFileTransformer {
         public byte[] transform(ClassLoader loader,String name,Class<?> redef,ProtectionDomain domain,byte[] bytes) {
+            if("zombie/popman/ZombiePopulationManager".equals(name)){
+                try{byte[] result=wrapDeathHook(bytes,"updateMain","()V","clearRevivalZones",new byte[]{0x2a},1,1,0xb1,true);revivalProtectionHook=true;System.out.println("[ZLE] Revival zombie protection ready.");return result;}
+                catch(Throwable e){System.err.println("[ZLE] Revival zombie protection unavailable: "+e);return null;}
+            }
             if("zombie/characters/IsoGameCharacter".equals(name)){
                 try{
                     byte[] result=wrapDeathHook(bytes,"Kill","(Lzombie/characters/IsoGameCharacter;Lzombie/inventory/types/HandWeapon;ZLzombie/characters/CharacterDiedListener;)V","captureDeath",new byte[]{0x2a,0x2b,0x2c,0x1d,0x19,0x04},5,5,0xb1);
@@ -45,6 +50,10 @@ public final class Agent {
     }
     private static int pos(byte[] bytes,DataInputStream in)throws IOException{return bytes.length-in.available();}
     static byte[] wrapDeathHook(byte[] bytes,String method,String descriptor,String callback,byte[] loadArgs,int stack,int locals,int returnOpcode)throws IOException{
+        return wrapDeathHook(bytes,method,descriptor,callback,loadArgs,stack,locals,returnOpcode,false);
+    }
+    static byte[] wrapDeathHook(byte[] bytes,String method,String descriptor,String callback,byte[] loadArgs,int stack,int locals,int returnOpcode,boolean after)throws IOException{
+        if(after&&returnOpcode!=0xb1)throw new IOException("After-hook requires a void target");
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));
         if(in.readInt()!=0xCAFEBABE)throw new IOException("Invalid class");
         skip(in,4);int count=in.readUnsignedShort();if(count>65525)throw new IOException("Constant pool full");String[] utf=new String[count];
@@ -82,8 +91,10 @@ public final class Agent {
         out.writeShort(access);out.writeShort(name);out.writeShort(desc);out.writeShort(1);out.writeShort(codeName);
         int codeLength=1+3+loadArgs.length+3+1;
         out.writeInt(12+codeLength);out.writeShort(stack);out.writeShort(locals);out.writeInt(codeLength);
-        out.writeByte(callback.equals("bindDeathSave")?0x2b:0x2a);out.writeByte(0xb8);out.writeShort(callbackRef);
-        out.write(loadArgs);out.writeByte(0xb7);out.writeShort(originalRef);out.writeByte(returnOpcode);
+        if(!after){out.writeByte(callback.equals("bindDeathSave")?0x2b:0x2a);out.writeByte(0xb8);out.writeShort(callbackRef);}
+        out.write(loadArgs);out.writeByte(0xb7);out.writeShort(originalRef);
+        if(after){out.writeByte(0x2a);out.writeByte(0xb8);out.writeShort(callbackRef);}
+        out.writeByte(returnOpcode);
         out.writeShort(0);out.writeShort(0);out.write(bytes,methodsEnd,bytes.length-methodsEnd);return data.toByteArray();
     }
     static byte[] lockDatabase(byte[] original)throws IOException{
