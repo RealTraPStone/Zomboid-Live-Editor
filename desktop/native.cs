@@ -38,17 +38,23 @@ internal static class Launcher {
     }
 }
 internal class EditorForm:Form {
-    readonly Color bg=Color.FromArgb(21,27,23), panel=Color.FromArgb(32,40,34), fg=Color.FromArgb(233,237,229), accent=Color.FromArgb(181,212,138);
+    
     readonly JavaScriptSerializer json=new JavaScriptSerializer(){MaxJsonLength=Int32.MaxValue};
     readonly EditorUpdates updates=new EditorUpdates();
     readonly Dictionary<string,TextBox> fields=new Dictionary<string,TextBox>();
     readonly Dictionary<int,Bitmap> pages=new Dictionary<int,Bitmap>();
     readonly ListView catalog=new ListView();
     readonly ImageList icons=new ImageList(){ImageSize=new Size(40,40),ColorDepth=ColorDepth.Depth32Bit};
-    readonly ComboBox mods=new ComboBox();
+    readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
     readonly ListBox players=new ListBox();
     readonly TextBox log=new TextBox();
-    readonly Label status=new Label(), count=new Label();
+    readonly Label status=new Label(), count=new Label(),pageTitle=new Label(),pageDescription=new Label(),playerMetric=new Label(),catalogMetric=new Label(),modMetric=new Label(),selectedPreview=new Label();
+    readonly Dictionary<string,Panel> screens=new Dictionary<string,Panel>();
+    readonly Dictionary<string,Button> navigation=new Dictionary<string,Button>();
+    readonly Dictionary<string,string> descriptions=new Dictionary<string,string>();
+    readonly Panel screenHost=new Panel();
+    readonly PictureBox itemPreview=new PictureBox();
+    string activePage="Übersicht";int previewGeneration;
     readonly Button prev=new Button(), next=new Button();
     List<Dictionary<string,object>> items=new List<Dictionary<string,object>>();
     int currentPage=0, generation=0;
@@ -56,47 +62,195 @@ internal class EditorForm:Form {
     Process child;
     bool working, scanning;
     public EditorForm(){
-        Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);Text="Zomboid Live Editor  •  v0.14"; Width=1230;Height=830;MinimumSize=new Size(1000,700);StartPosition=FormStartPosition.CenterScreen;BackColor=bg;ForeColor=fg;Font=new Font("Segoe UI",10);
-        var header=new Panel(){Dock=DockStyle.Top,Height=66,BackColor=panel,Padding=new Padding(20,12,20,8)};
-        var title=new Label(){Text="Zomboid Live Editor",Font=new Font("Segoe UI",20,FontStyle.Bold),AutoSize=true,Location=new Point(20,12),ForeColor=fg};header.Controls.Add(title);
-        status.Text="Startet …";status.ForeColor=accent;status.Dock=DockStyle.Right;status.TextAlign=ContentAlignment.MiddleRight;status.Width=180;header.Controls.Add(status);
-        var updateButtons=new FlowLayoutPanel(){Dock=DockStyle.Right,Width=340,WrapContents=false,Padding=new Padding(5,3,0,0)};
-        Action(updateButtons,"Updates überprüfen",CheckAndInstallUpdate,153);
-        Action(updateButtons,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},165);
-        header.Controls.Add(updateButtons);Controls.Add(header);
-        var body=new SplitContainer(){Size=new Size(1200,700),Dock=DockStyle.Fill,SplitterDistance=305,FixedPanel=FixedPanel.Panel1,BackColor=bg};Controls.Add(body);body.BringToFront();
-        var left=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16),BackColor=panel};body.Panel1.Controls.Add(left);
-        Heading(left,"Serververbindung");Field(left,"host","Server-IP / Host","127.0.0.1",252);Field(left,"port","RCON-Port","27015",252);Field(left,"password","RCON-Passwort","",252).UseSystemPasswordChar=true;
-        Action(left,"Verbinden & Spieler laden",async()=>await Run("players"),252);
-        Action(left,"Verbindung speichern",async()=>await Profile("POST"),252);
-        Action(left,"Gespeicherte Daten löschen",async()=>await Profile("DELETE"),252);
-        Heading(left,"Online-Spieler");
-        players.Width=252;players.Height=120;players.BackColor=bg;players.ForeColor=fg;players.BorderStyle=BorderStyle.FixedSingle;players.SelectedIndexChanged+=(s,e)=>{if(players.SelectedItem!=null)fields["player"].Text=players.SelectedItem.ToString();};left.Controls.Add(players);
-        Field(left,"player","Ausgewählter Spieler","",252);
-                Action(left,"Gespeicherte Charaktere",async()=>{using(var dialog=new SavedPlayersForm(this,BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},252);
-        Action(left,"Spieler live bearbeiten",async()=>{if(String.IsNullOrWhiteSpace(fields["player"].Text)){Write("Spieler auswählen.");return;}using(var dialog=new LivePlayerForm(this,fields["player"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},252);Action(left,"Spielstand speichern",async()=>{if(Confirm("Spielstand speichern?"))await Run("save");},252);
-        var right=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=1,RowCount=3};right.RowStyles.Add(new RowStyle(SizeType.Absolute,330));right.RowStyles.Add(new RowStyle(SizeType.Absolute,215));right.RowStyles.Add(new RowStyle(SizeType.Percent,100));body.Panel2.Controls.Add(right);
-        var itemPanel=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,BackColor=panel,Padding=new Padding(12)};itemPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,42));itemPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,38));itemPanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));itemPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,36));right.Controls.Add(itemPanel,0,0);
-        var top=Row();top.Controls.Add(new Label(){Text="Item-Katalog",AutoSize=true,Font=new Font("Segoe UI",14,FontStyle.Bold),Margin=new Padding(3,8,15,0)});Action(top,"Katalog laden",LoadCatalog,125);FieldInline(top,"version","42.99",75);FieldInline(top,"extra","",225).Text="";itemPanel.Controls.Add(top,0,0);
-        var filters=Row();FieldInline(filters,"search","",270).TextChanged+=(s,e)=>{currentPage=0;RenderCatalog();};mods.Width=220;mods.DropDownStyle=ComboBoxStyle.DropDownList;mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");mods.SelectedIndex=0;mods.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};filters.Controls.Add(mods);var hint=new Label(){Text="Suche nach Item, ID, Mod",AutoSize=true,Margin=new Padding(6,7,0,0)};filters.Controls.Add(hint);itemPanel.Controls.Add(filters,0,1);
-        catalog.Dock=DockStyle.Fill;catalog.View=View.Details;catalog.FullRowSelect=true;catalog.HideSelection=false;catalog.MultiSelect=false;catalog.BackColor=bg;catalog.ForeColor=fg;catalog.BorderStyle=BorderStyle.None;catalog.SmallImageList=icons;catalog.Columns.Add("Item",260);catalog.Columns.Add("Mod",190);catalog.Columns.Add("Kategorie",145);catalog.Columns.Add("ID",260);catalog.SelectedIndexChanged+=(s,e)=>{if(catalog.SelectedItems.Count>0)fields["item"].Text=(string)catalog.SelectedItems[0].Tag;};itemPanel.Controls.Add(catalog,0,2);
-        var paging=Row();StyleButton(prev,"Zurück",90);StyleButton(next,"Weiter",90);prev.Click+=(s,e)=>{currentPage--;RenderCatalog();};next.Click+=(s,e)=>{currentPage++;RenderCatalog();};paging.Controls.Add(prev);paging.Controls.Add(next);count.AutoSize=true;count.Margin=new Padding(8,7,0,0);paging.Controls.Add(count);itemPanel.Controls.Add(paging,0,3);
-        var actions=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,BackColor=panel,Padding=new Padding(8)};for(int i=0;i<4;i++)actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
-        right.Controls.Add(actions,0,1);
-        var a=Box(actions,0);Heading(a,"Item vergeben");Field(a,"item","Item-ID","Base.Axe",150);Field(a,"count","Anzahl","1",150);Action(a,"Vergeben",async()=>await Run("items"),150);
-        a=Box(actions,1);Heading(a,"Fähigkeiten");Field(a,"perk","Skill-ID","Woodwork",150);Field(a,"amount","XP","100",150);Action(a,"XP vergeben",async()=>await Run("xp"),150);
-        a=Box(actions,2);Heading(a,"Teleportieren");Field(a,"target","Zielspieler","",150);Action(a,"Teleportieren",async()=>{if(Confirm("Spieler teleportieren?"))await Run("teleport");},150);
-        a=Box(actions,3);Heading(a,"Fahrzeuge");Field(a,"vehicle","Fahrzeug-ID","Base.VanAmbulance",150);Action(a,"Spawnen",async()=>{if(Confirm("Fahrzeug erzeugen?"))await Run("vehicle");},150);
-        var console=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=panel,Padding=new Padding(8)};console.RowStyles.Add(new RowStyle(SizeType.Absolute,38));console.RowStyles.Add(new RowStyle(SizeType.Percent,100));var command=Row();FieldInline(command,"command","",420);Action(command,"RCON senden",async()=>{if(Confirm("Befehl ausführen?"))await Run("console");},125);console.Controls.Add(command,0,0);log.Dock=DockStyle.Fill;log.Multiline=true;log.ReadOnly=true;log.ScrollBars=ScrollBars.Vertical;log.BackColor=bg;log.ForeColor=fg;log.BorderStyle=BorderStyle.None;log.Font=new Font("Consolas",10);console.Controls.Add(log,0,1);right.Controls.Add(console,0,2);
-        RenderCatalog();Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>Stop();
+        Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+        Text="Zomboid Live Editor • v"+EditorUpdates.DesktopVersion;Width=1400;Height=880;MinimumSize=new Size(1100,720);StartPosition=FormStartPosition.CenterScreen;
+        AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);SuspendLayout();
+        var shell=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),Tag="background"};
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,236));shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        var sidebar=new TableLayoutPanel(){Dock=DockStyle.Fill,RowCount=3,ColumnCount=1,Margin=new Padding(0),Padding=new Padding(18,16,18,16),Tag="sidebar"};
+        sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute,104));sidebar.RowStyles.Add(new RowStyle(SizeType.Percent,100));sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute,72));
+        var brand=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0),Tag="sidebar"};
+        brand.Controls.Add(new PictureBox(){Image=Icon.ToBitmap(),Width=36,Height=36,SizeMode=PictureBoxSizeMode.Zoom,Margin=new Padding(2,0,0,6)});
+        brand.Controls.Add(new Label(){Text="Zomboid Live Editor",AutoSize=true,Tag="section",Margin=new Padding(2,0,0,0)});
+        brand.Controls.Add(new Label(){Text="Build 42 · Serververwaltung",AutoSize=true,Tag="muted",Margin=new Padding(2,3,0,0)});
+        sidebar.Controls.Add(brand,0,0);
+        var nav=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0),Tag="sidebar"};
+        foreach(string name in new[]{"Übersicht","Item-Katalog","Spieler","Werkzeuge","Konsole","Einstellungen"}){
+            var b=new Button(){Text="  "+name,Width=194,Height=44,TextAlign=ContentAlignment.MiddleLeft,Margin=new Padding(0,3,0,3),Tag="nav"};
+            b.Click+=(sender,e)=>ShowScreen(name);navigation[name]=b;nav.Controls.Add(b);
+        }
+        sidebar.Controls.Add(nav,0,1);
+        var footer=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Tag="sidebar",Margin=new Padding(0)};
+        footer.Controls.Add(new Label(){Text="VERSION "+EditorUpdates.DesktopVersion,AutoSize=true,Tag="muted",Margin=new Padding(2,6,0,1)});
+        footer.Controls.Add(new Label(){Text="Lokaler PC · RCON",AutoSize=true,Tag="muted",Margin=new Padding(2,0,0,0)});
+        sidebar.Controls.Add(footer,0,2);shell.Controls.Add(sidebar,0,0);
+        var main=new TableLayoutPanel(){Dock=DockStyle.Fill,RowCount=2,ColumnCount=1,Margin=new Padding(0),Padding=new Padding(22,16,22,18),Tag="background"};
+        main.RowStyles.Add(new RowStyle(SizeType.Absolute,84));main.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        var mast=new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Tag="background",Margin=new Padding(0,0,0,10)};
+        mast.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));mast.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,220));
+        var titles=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Tag="background",Margin=new Padding(0),Padding=new Padding(0)};
+        pageTitle.AutoSize=true;pageTitle.Tag="title";pageTitle.Margin=new Padding(0);pageDescription.AutoSize=true;pageDescription.Tag="muted";pageDescription.Margin=new Padding(1,3,0,0);titles.Controls.Add(pageTitle);titles.Controls.Add(pageDescription);mast.Controls.Add(titles,0,0);
+        status.Text="Startet …";status.Tag="accent";status.TextAlign=ContentAlignment.MiddleRight;status.Dock=DockStyle.Fill;mast.Controls.Add(status,1,0);main.Controls.Add(mast,0,0);
+        screenHost.Dock=DockStyle.Fill;screenHost.Tag="background";screenHost.Margin=new Padding(0);main.Controls.Add(screenHost,0,1);shell.Controls.Add(main,1,0);Controls.Add(shell);
+        CreateOverview();CreatePlayers();CreateCatalog();CreateTools();CreateConsole();CreateSettings();
+        string initial=screens.ContainsKey(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";
+        ShowScreen(initial);ApplyAppearance();RenderCatalog();
+        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>Stop();ResumeLayout(true);
     }
-    FlowLayoutPanel Row(){return new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false,BackColor=panel,Margin=new Padding(0)};}
-    FlowLayoutPanel Box(TableLayoutPanel parent,int col){var b=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(4)};parent.Controls.Add(b,col,0);return b;}
-    void Heading(Control p,string text){p.Controls.Add(new Label(){Text=text,AutoSize=true,Font=new Font("Segoe UI",11,FontStyle.Bold),ForeColor=fg,Margin=new Padding(3,5,3,4)});}
-    TextBox Field(Control p,string name,string label,string value,int width){p.Controls.Add(new Label(){Text=label,AutoSize=true,ForeColor=Color.Silver,Margin=new Padding(3,2,3,0)});return FieldInline(p,name,value,width);}
-    TextBox FieldInline(Control p,string name,string value,int width){var t=new TextBox(){Text=value,Width=width,BackColor=bg,ForeColor=fg,BorderStyle=BorderStyle.FixedSingle,Margin=new Padding(3,3,3,4)};fields[name]=t;p.Controls.Add(t);return t;}
-    void StyleButton(Button b,string text,int width){b.Text=text;b.Width=width;b.Height=31;b.BackColor=accent;b.ForeColor=Color.FromArgb(24,33,22);b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=0;b.Margin=new Padding(3,3,3,4);}
-    void Action(Control p,string text,Func<Task> run,int width){var b=new Button();StyleButton(b,text,width);b.Click+=async(s,e)=>{b.Enabled=false;try{await run();}catch(Exception ex){Write(ex.Message);}finally{if(!b.IsDisposed)b.Enabled=true;}};p.Controls.Add(b);}
+    Panel NewScreen(string name,string description){
+        var screen=new Panel(){Dock=DockStyle.Fill,Tag="background",Visible=false,Margin=new Padding(0)};
+        screens[name]=screen;descriptions[name]=description;screenHost.Controls.Add(screen);return screen;
+    }
+    void ShowScreen(string name){
+        if(!screens.ContainsKey(name))return;
+        activePage=name;foreach(var entry in screens)entry.Value.Visible=entry.Key==name;
+        screens[name].BringToFront();pageTitle.Text=name;pageDescription.Text=descriptions[name];
+        foreach(var entry in navigation){entry.Value.Tag=entry.Key==name?"nav-active":"nav";Appearance.Apply(entry.Value);}
+    }
+    TableLayoutPanel Grid(int cols,int rows,string role="background"){
+        return new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=cols,RowCount=rows,Margin=new Padding(0),Tag=role};
+    }
+    Panel Card(){return new Panel(){Dock=DockStyle.Fill,Padding=new Padding(18),Margin=new Padding(0,0,12,12),Tag="surface"};}
+    FlowLayoutPanel Stack(Control owner){var flow=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Margin=new Padding(0),Tag="surface"};owner.Controls.Add(flow);return flow;}
+    FlowLayoutPanel Row(){return new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0),Tag="surface"};}
+    Label LabelFor(string text,string role="muted"){return new Label(){Text=text,Tag=role,AutoSize=true,Margin=new Padding(2,3,2,6)};}
+    void Heading(Control p,string text){p.Controls.Add(LabelFor(text,"section"));}
+    void Note(Control parent,string text,int width){var note=LabelFor(text);note.MaximumSize=new Size(width,0);parent.Controls.Add(note);}
+    TextBox Field(Control p,string name,string label,string value,int width){p.Controls.Add(LabelFor(label));return FieldInline(p,name,value,width);}
+    TextBox FieldInline(Control p,string name,string value,int width){var t=new TextBox(){Text=value,Width=width,BorderStyle=BorderStyle.FixedSingle,Margin=new Padding(2,2,2,8)};fields[name]=t;p.Controls.Add(t);return t;}
+    void StyleButton(Button b,string text,int width,bool primary=false){b.Text=text;b.Width=width;b.Height=36;b.Tag=primary?"primary":"secondary";b.Margin=new Padding(2,3,5,5);b.FlatStyle=FlatStyle.Flat;}
+    Button Action(Control p,string text,Func<Task> run,int width,bool primary=false){
+        var b=new Button();StyleButton(b,text,width,primary);
+        b.Click+=async(s,e)=>{b.Enabled=false;try{await run();}catch(Exception ex){Write(ex.Message);MessageBox.Show(ex.Message,Text);}finally{if(!b.IsDisposed)b.Enabled=true;}};
+        p.Controls.Add(b);return b;
+    }
+    void CreateOverview(){
+        var screen=NewScreen("Übersicht","Verbindung, Spielstand und Aktualisierungen");
+        var layout=Grid(1,2);layout.RowStyles.Add(new RowStyle(SizeType.Absolute,118));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));screen.Controls.Add(layout);
+        var metrics=Grid(3,1);for(int i=0;i<3;i++)metrics.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));layout.Controls.Add(metrics,0,0);
+        Metric(metrics,0,"Online-Spieler",playerMetric);Metric(metrics,1,"Grundspiel-Items",catalogMetric);Metric(metrics,2,"Erkannte Mods",modMetric);
+        var content=Grid(2,1);content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,53));content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,47));layout.Controls.Add(content,0,1);
+        var conn=Card();content.Controls.Add(conn,0,0);var f=Stack(conn);Heading(f,"Serververbindung");
+        Note(f,"Verwalte deinen AMP Dedicated Server über RCON.",355);
+        Field(f,"host","Server-IP / Host","127.0.0.1",340);Field(f,"port","RCON-Port","27015",340);Field(f,"password","RCON-Passwort","",340).UseSystemPasswordChar=true;
+        Action(f,"Verbinden & Spieler laden",async()=>await Run("players"),340,true);
+        Action(f,"Verbindung speichern",async()=>await Profile("POST"),340);
+        Action(f,"Gespeicherte Daten löschen",async()=>{if(Confirm("Gespeicherte Verbindungsdaten löschen?"))await Profile("DELETE");},340);
+        var maintenance=Card();content.Controls.Add(maintenance,1,0);var m=Stack(maintenance);Heading(m,"Server & Wartung");
+        Note(m,"Spielstand sichern und installierte Server-Erweiterung verwalten.",340);
+        Action(m,"Spielstand speichern",async()=>{if(Confirm("Spielstand speichern?"))await Run("save");},320,true);
+        Action(m,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},320);
+        Action(m,"Updates überprüfen",CheckAndInstallUpdate,320);
+        Action(m,"Spieler verwalten",async()=>{ShowScreen("Spieler");await Task.FromResult(0);},320);
+        Action(m,"Item-Katalog öffnen",async()=>{ShowScreen("Item-Katalog");await Task.FromResult(0);},320);
+        Note(m,"Design und Darstellung kannst du unter Einstellungen ändern.",340);
+    }
+    void Metric(TableLayoutPanel parent,int col,string label,Label metric){
+        var card=Card();card.Padding=new Padding(15,9,15,8);parent.Controls.Add(card,col,0);var f=Stack(card);f.AutoScroll=false;
+        f.Controls.Add(LabelFor(label));metric.Text="—";metric.Tag="metric";metric.AutoSize=true;metric.Margin=new Padding(1,0,0,0);f.Controls.Add(metric);
+    }
+    void CreatePlayers(){
+        var screen=NewScreen("Spieler","Online-Charaktere und gespeicherte Spieler bearbeiten");
+        var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));screen.Controls.Add(grid);
+        var live=Card();grid.Controls.Add(live,0,0);
+        var table=Grid(1,3,"surface");table.RowStyles.Add(new RowStyle(SizeType.Absolute,50));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));table.RowStyles.Add(new RowStyle(SizeType.Absolute,50));live.Controls.Add(table);
+        var head=Row();head.Controls.Add(LabelFor("Online-Spieler","heading"));Action(head,"Aktualisieren",async()=>await Run("players"),130);table.Controls.Add(head,0,0);
+        players.Dock=DockStyle.Fill;players.BorderStyle=BorderStyle.None;players.SelectedIndexChanged+=(s,e)=>{if(players.SelectedItem!=null)fields["player"].Text=players.SelectedItem.ToString();};table.Controls.Add(players,0,1);
+        var foot=Row();Action(foot,"Spieler live bearbeiten",OpenLive,220,true);table.Controls.Add(foot,0,2);players.DoubleClick+=async(s,e)=>await OpenLive();
+        var saved=Card();grid.Controls.Add(saved,1,0);var controls=Stack(saved);Heading(controls,"Ausgewählter Charakter");Field(controls,"player","Benutzername","",300);
+        Action(controls,"Inventar, Skills, Traits & Gesundheit",OpenLive,300,true);
+        Heading(controls,"Offline-Charaktere");Note(controls,"Gespeicherte Spieler unabhängig vom Online-Status durchsuchen und bearbeiten.",300);
+        Action(controls,"Gespeicherte Charaktere",async()=>{using(var dialog=new SavedPlayersForm(this,BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},300);
+    }
+    async Task OpenLive(){
+        if(String.IsNullOrWhiteSpace(fields["player"].Text)){MessageBox.Show("Bitte einen Spieler auswählen.",Text);return;}
+        using(var dialog=new LivePlayerForm(this,fields["player"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);
+        await Task.FromResult(0);
+    }
+    TextBox MirrorPlayer(Control parent,int width){
+        parent.Controls.Add(LabelFor("Spieler"));
+        var t=new TextBox(){Width=width,Text=fields["player"].Text,Margin=new Padding(2,2,2,8)};
+        t.TextChanged+=(s,e)=>{if(fields["player"].Text!=t.Text)fields["player"].Text=t.Text;};
+        fields["player"].TextChanged+=(s,e)=>{if(t.Text!=fields["player"].Text)t.Text=fields["player"].Text;};parent.Controls.Add(t);return t;
+    }
+    void CreateCatalog(){
+        var screen=NewScreen("Item-Katalog","Gegenstände aus dem Grundspiel und deinen Mods durchsuchen");
+        var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,315));screen.Controls.Add(grid);
+        var browsing=Card();grid.Controls.Add(browsing,0,0);var content=Grid(1,4,"surface");
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));browsing.Controls.Add(content);
+        var searchRow=Row();searchRow.Controls.Add(LabelFor("Suche"));FieldInline(searchRow,"search","",270).TextChanged+=(s,e)=>{currentPage=0;RenderCatalog();};Action(searchRow,"Neu laden",LoadCatalog,110);content.Controls.Add(searchRow,0,0);
+        var filters=Row();mods.Width=174;mods.DropDownStyle=ComboBoxStyle.DropDownList;mods.Items.AddRange(new object[]{"Grundspiel","Alle Mods"});mods.SelectedIndex=0;
+        categories.Width=166;categories.DropDownStyle=ComboBoxStyle.DropDownList;categories.Items.Add("Alle Kategorien");categories.SelectedIndex=0;
+        mods.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};categories.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};
+        filters.Controls.Add(mods);filters.Controls.Add(categories);Action(filters,"Liste / Raster",async()=>{Appearance.Current.Grid=!Appearance.Current.Grid;SaveAppearance();ApplyAppearance();RenderCatalog();await Task.FromResult(0);},130);content.Controls.Add(filters,0,1);
+        catalog.Dock=DockStyle.Fill;catalog.View=View.Details;catalog.FullRowSelect=true;catalog.HideSelection=false;catalog.MultiSelect=false;catalog.BorderStyle=BorderStyle.None;catalog.SmallImageList=icons;catalog.LargeImageList=icons;
+        catalog.Columns.Add("Item",260);catalog.Columns.Add("Mod",170);catalog.Columns.Add("Kategorie",145);catalog.Columns.Add("Item-ID",260);catalog.SelectedIndexChanged+=async(s,e)=>await PreviewSelection();catalog.Resize+=(s,e)=>ResizeCatalogColumns();
+        content.Controls.Add(catalog,0,2);
+        var paging=Row();StyleButton(prev,"Zurück",90);StyleButton(next,"Weiter",90);prev.Click+=(s,e)=>{currentPage--;RenderCatalog();};next.Click+=(s,e)=>{currentPage++;RenderCatalog();};paging.Controls.Add(prev);paging.Controls.Add(next);count.AutoSize=true;count.Tag="muted";count.Margin=new Padding(8,10,0,0);paging.Controls.Add(count);content.Controls.Add(paging,0,3);
+        var inspector=Card();grid.Controls.Add(inspector,1,0);var a=Stack(inspector);Heading(a,"Gegenstand vergeben");
+        itemPreview.Size=new Size(110,110);itemPreview.SizeMode=PictureBoxSizeMode.Zoom;itemPreview.Margin=new Padding(0,6,0,7);a.Controls.Add(itemPreview);
+        selectedPreview.Text="Kein Gegenstand ausgewählt";selectedPreview.Tag="section";selectedPreview.AutoSize=true;selectedPreview.MaximumSize=new Size(248,0);a.Controls.Add(selectedPreview);
+        MirrorPlayer(a,248);Field(a,"item","Item-ID","",248);Field(a,"count","Anzahl","1",248);Action(a,"Item vergeben",async()=>await Run("items"),248,true);
+        Heading(a,"Katalogquelle");Field(a,"version","Build-Version","42.99",248);Field(a,"extra","Zusätzlicher Mod-Ordner","",248);Action(a,"Katalog aktualisieren",LoadCatalog,248);
+    }
+    void ResizeCatalogColumns(){
+        if(catalog.View!=View.Details||catalog.Columns.Count!=4)return;
+        int available=Math.Max(0,catalog.ClientSize.Width-3);
+        if(available<300)return;
+        catalog.Columns[0].Width=(int)(available*.34);catalog.Columns[1].Width=(int)(available*.20);catalog.Columns[2].Width=(int)(available*.18);catalog.Columns[3].Width=available-catalog.Columns[0].Width-catalog.Columns[1].Width-catalog.Columns[2].Width-5;
+    }
+    async Task PreviewSelection(){
+        int ticket=++previewGeneration;
+        if(catalog.SelectedItems.Count==0)return;
+        var row=catalog.SelectedItems[0];var entry=row.Tag as Dictionary<string,object>;if(entry==null)return;
+        fields["item"].Text=V(entry,"id");selectedPreview.Text=V(entry,"name");
+        var image=await CatalogIcon(entry);
+        if(ticket!=previewGeneration||IsDisposed){if(image!=null)image.Dispose();return;}
+        var old=itemPreview.Image;itemPreview.Image=image;if(old!=null)old.Dispose();
+    }
+    void CreateTools(){
+        var screen=NewScreen("Werkzeuge","XP, Teleportation und Fahrzeuge über RCON");
+        var grid=Grid(1,2);grid.RowStyles.Add(new RowStyle(SizeType.Absolute,118));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));screen.Controls.Add(grid);
+        var selected=Card();grid.Controls.Add(selected,0,0);var target=Stack(selected);target.AutoScroll=false;MirrorPlayer(target,340);
+        var cards=Grid(3,1);for(int i=0;i<3;i++)cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));grid.Controls.Add(cards,0,1);
+        var card=Card();cards.Controls.Add(card,0,0);var a=Stack(card);Heading(a,"Fähigkeiten");Field(a,"perk","Skill-ID","Woodwork",240);Field(a,"amount","XP","100",240);Action(a,"XP vergeben",async()=>await Run("xp"),240,true);
+        card=Card();cards.Controls.Add(card,1,0);a=Stack(card);Heading(a,"Teleportieren");Field(a,"target","Zielspieler","",240);Action(a,"Teleportieren",async()=>{if(Confirm("Spieler teleportieren?"))await Run("teleport");},240,true);
+        card=Card();cards.Controls.Add(card,2,0);a=Stack(card);Heading(a,"Fahrzeuge");Field(a,"vehicle","Fahrzeug-ID","Base.VanAmbulance",240);Action(a,"Fahrzeug spawnen",async()=>{if(Confirm("Fahrzeug erzeugen?"))await Run("vehicle");},240,true);
+    }
+    void CreateConsole(){
+        var screen=NewScreen("Konsole","RCON-Befehle und Serverantworten");
+        var card=Card();screen.Controls.Add(card);var grid=Grid(1,2,"surface");grid.RowStyles.Add(new RowStyle(SizeType.Absolute,58));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));card.Controls.Add(grid);
+        var command=Row();FieldInline(command,"command","",420);Action(command,"RCON senden",async()=>{if(Confirm("Befehl ausführen?"))await Run("console");},140,true);Action(command,"Protokoll leeren",async()=>{log.Clear();await Task.FromResult(0);},140);grid.Controls.Add(command,0,0);
+        log.Dock=DockStyle.Fill;log.Multiline=true;log.ReadOnly=true;log.ScrollBars=ScrollBars.Vertical;log.Tag="console";grid.Controls.Add(log,0,1);
+    }
+    void CreateSettings(){
+        var screen=NewScreen("Einstellungen","Passe das Erscheinungsbild dauerhaft an");
+        var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));screen.Controls.Add(grid);
+        var style=Card();grid.Controls.Add(style,0,0);var f=Stack(style);Heading(f,"Erscheinungsbild");Note(f,"Wähle ein Theme, eine Akzentfarbe und die passende Textgröße. Änderungen gelten sofort.",330);
+        f.Controls.Add(LabelFor("Theme"));var theme=new ComboBox(){Width=310,DropDownStyle=ComboBoxStyle.DropDownList};theme.Items.AddRange(new object[]{"Graphit","Oliv","Mitternacht","Hell"});theme.SelectedItem=Appearance.Current.Theme;f.Controls.Add(theme);
+        var swatches=new FlowLayoutPanel(){Width=310,Height=91,WrapContents=true,Tag="surface",Margin=new Padding(0,4,0,9)};foreach(string name in new[]{"Graphit","Oliv","Mitternacht","Hell"}){var preview=new Button(){Text=name,Tag="swatch:"+name,Width=146,Height=37,Margin=new Padding(2,2,4,3)};preview.Click+=(sender,e)=>theme.SelectedItem=name;swatches.Controls.Add(preview);}f.Controls.Add(swatches);
+        f.Controls.Add(LabelFor("Schriftgröße"));var fontSize=new NumericUpDown(){Width=310,Minimum=9,Maximum=13,Value=Appearance.Current.FontSize};f.Controls.Add(fontSize);
+        f.Controls.Add(LabelFor("Abstände & Item-Icons"));var density=new ComboBox(){Width=310,DropDownStyle=ComboBoxStyle.DropDownList};density.Items.AddRange(new object[]{"Kompakt","Komfortabel","Groß"});density.SelectedItem=Appearance.Current.Density;f.Controls.Add(density);
+        Action(f,"Akzentfarbe wählen",async()=>{using(var picker=new ColorDialog(){Color=Appearance.Colors.Accent,FullOpen=true})if(picker.ShowDialog(this)==DialogResult.OK){Appearance.Current.Accent=ColorTranslator.ToHtml(picker.Color);SaveAppearance();ApplyAppearance();}await Task.FromResult(0);},310);
+        Action(f,"Akzentfarbe zurücksetzen",async()=>{Appearance.Current.Accent="";SaveAppearance();ApplyAppearance();await Task.FromResult(0);},310);
+        var prefs=Card();grid.Controls.Add(prefs,1,0);var a=Stack(prefs);Heading(a,"Darstellung");
+        a.Controls.Add(LabelFor("Startansicht"));var start=new ComboBox(){Width=286,DropDownStyle=ComboBoxStyle.DropDownList};start.Items.AddRange(new object[]{"Übersicht","Item-Katalog","Spieler","Werkzeuge","Konsole","Einstellungen"});start.SelectedItem=start.Items.Contains(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";a.Controls.Add(start);
+        var gridMode=new CheckBox(){Text="Item-Katalog als Raster anzeigen",Checked=Appearance.Current.Grid,AutoSize=true,Margin=new Padding(2,15,0,12)};a.Controls.Add(gridMode);
+        Heading(a,"Programm");Action(a,"Updates überprüfen",CheckAndInstallUpdate,286,true);Action(a,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},286);
+        Note(a,"Die gewählte Darstellung bleibt bei einem Neustart und bei Updates erhalten.",285);
+        theme.SelectedIndexChanged+=(s,e)=>{Appearance.Current.Theme=theme.SelectedItem.ToString();Appearance.Current.Accent="";SaveAppearance();ApplyAppearance();};
+        fontSize.ValueChanged+=(s,e)=>{Appearance.Current.FontSize=(int)fontSize.Value;SaveAppearance();ApplyAppearance();};
+        density.SelectedIndexChanged+=(s,e)=>{Appearance.Current.Density=density.SelectedItem.ToString();SaveAppearance();ApplyAppearance();RenderCatalog();};
+        start.SelectedIndexChanged+=(s,e)=>{Appearance.Current.StartPage=start.SelectedItem.ToString();SaveAppearance();};
+        gridMode.CheckedChanged+=(s,e)=>{Appearance.Current.Grid=gridMode.Checked;SaveAppearance();ApplyAppearance();RenderCatalog();};
+    }
+    void SaveAppearance(){try{Appearance.Save();}catch(Exception e){Write("Darstellung konnte nicht gespeichert werden: "+e.Message);}}
+    void ApplyAppearance(){
+        int size=Appearance.IconSize;
+        if(icons.ImageSize.Width!=size){icons.ImageSize=new Size(size,size);}
+        catalog.View=Appearance.Current.Grid?View.LargeIcon:View.Details;
+        Appearance.Apply(this);ResizeCatalogColumns();
+    }
     bool Confirm(string message){return MessageBox.Show(message,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
     void Write(string s){if(IsDisposed)return;log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+s+Environment.NewLine);}
     async Task CheckAndInstallUpdate(){
@@ -141,8 +295,8 @@ internal class EditorForm:Form {
         var reply=await Request("/api","POST",values);
         return Convert.ToString(reply["result"]);
     }
-    async Task Run(string action){if(working)return;working=true;status.Text="RCON-Anfrage läuft …";try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text="RCON antwortet";if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());}}catch(Exception e){status.Text="RCON-Fehler";Write(e.Message);}await Task.Delay(1100);working=false;}
-    async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text="Katalog wird lokal geladen …";var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text});generation++;foreach(var p in pages.Values)p.Dispose();pages.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
+    async Task Run(string action){if(working)return;working=true;status.Text="RCON-Anfrage läuft …";try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text="RCON antwortet";if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());playerMetric.Text=players.Items.Count.ToString();}}catch(Exception e){status.Text="RCON-Fehler";Write(e.Message);}await Task.Delay(1100);working=false;}
+    async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text="Katalog wird lokal geladen …";var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text});generation++;foreach(var p in pages.Values)p.Dispose();pages.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
     internal static string V(Dictionary<string,object> item,string key){return Convert.ToString(item[key]);}
     internal List<Dictionary<string,object>> CatalogItems(){return items.ToList();}
     internal Dictionary<string,object> FindCatalogItem(string id,string name){
@@ -175,9 +329,9 @@ internal class EditorForm:Form {
     }
     async void RenderCatalog(){
         int ticket=++generation;string q=fields.ContainsKey("search")?fields["search"].Text.ToLowerInvariant():"";string selected=mods.SelectedItem==null?"Alle Mods":mods.SelectedItem.ToString();
-        var filtered=items.Where(i=>(selected=="Alle Mods"||V(i,"mod")==selected)&&(q==""||(V(i,"name")+" "+V(i,"id")+" "+V(i,"category")+" "+V(i,"mod")).ToLowerInvariant().Contains(q))).ToList();
+        string category=categories.SelectedItem==null?"Alle Kategorien":categories.SelectedItem.ToString();var filtered=items.Where(i=>(selected=="Alle Mods"||V(i,"mod")==selected)&&(category=="Alle Kategorien"||V(i,"category")==category)&&(q==""||(V(i,"name")+" "+V(i,"id")+" "+V(i,"category")+" "+V(i,"mod")).ToLowerInvariant().Contains(q))).ToList();
         int max=Math.Max(0,(filtered.Count-1)/40);currentPage=Math.Max(0,Math.Min(max,currentPage));count.Text=filtered.Count+" Items  |  Seite "+(currentPage+1)+"/"+(max+1);prev.Enabled=currentPage>0;next.Enabled=currentPage<max;
-        catalog.BeginUpdate();catalog.Items.Clear();icons.Images.Clear();var page=filtered.Skip(currentPage*40).Take(40).ToList();foreach(var i in page){var row=new ListViewItem(V(i,"name"));row.Tag=V(i,"id");row.SubItems.Add(V(i,"mod"));row.SubItems.Add(V(i,"category"));row.SubItems.Add(V(i,"id"));catalog.Items.Add(row);}catalog.EndUpdate();
+        catalog.BeginUpdate();catalog.Items.Clear();icons.Images.Clear();var page=filtered.Skip(currentPage*40).Take(40).ToList();foreach(var i in page){var row=new ListViewItem(V(i,"name"));row.Tag=i;row.SubItems.Add(V(i,"mod"));row.SubItems.Add(V(i,"category"));row.SubItems.Add(V(i,"id"));catalog.Items.Add(row);}catalog.EndUpdate();
         for(int n=0;n<page.Count;n++){
             if(ticket!=generation||IsDisposed)return;
             using(var icon=await CatalogIcon(page[n])){
@@ -258,7 +412,7 @@ internal sealed class LivePlayerForm : Form {
             }
         };
         heal.Click+=async(s,e)=>{if(kind.SelectedIndex==3&&MessageBox.Show("Spieler vollständig heilen?",Text,MessageBoxButtons.YesNo)==DialogResult.Yes)await Change("heal","","");};
-        SetupColumns();Shown+=async(s,e)=>await RefreshData();FormClosed+=(s,e)=>{iconGeneration++;inventoryIcons.Dispose();};
+        SetupColumns();Appearance.Apply(this);Shown+=async(s,e)=>await RefreshData();FormClosed+=(s,e)=>{iconGeneration++;inventoryIcons.Dispose();};
     }
     void SetupColumns(){
         list.Columns.Clear();list.SmallImageList=kind.SelectedIndex==0?inventoryIcons:null;populatingTraits=true;try{list.CheckBoxes=kind.SelectedIndex==2;}finally{populatingTraits=false;}string[][] cols={new[]{"Item","Typ","Zustand","Maximum","Ausgerüstet","ID"},new[]{"ID","Skill","Level","XP"},new[]{"Trait","Trait-Kosten","ID"},new[]{"ID","Körperteil","Gesundheit","Blutung / Infektion (gesamt)","Biss","Kratzer","Wundinfektion"}};
@@ -336,7 +490,7 @@ internal sealed class SavedPlayersForm : Form {
         reload.Click+=async(s,e)=>await LoadSaved();prev.Click+=async(s,e)=>{if(!busy){offset=Math.Max(0,offset-100);await LoadSaved();}};next.Click+=async(s,e)=>{if(!busy){offset+=100;await LoadSaved();}};
         open.Click+=(s,e)=>OpenSelected();list.DoubleClick+=(s,e)=>OpenSelected();
         list.SelectedIndexChanged+=(s,e)=>open.Enabled=list.SelectedItems.Count>0&&list.SelectedItems[0].SubItems[4].Text=="Offline";
-        Shown+=async(s,e)=>await LoadSaved();open.Enabled=false;
+        Appearance.Apply(this);Shown+=async(s,e)=>await LoadSaved();open.Enabled=false;
     }
     void OpenSelected(){
         if(busy||list.SelectedItems.Count==0)return;
@@ -369,7 +523,7 @@ internal sealed class CatalogPickerForm : Form {
     readonly ListView list=new ListView();
     readonly ImageList images=new ImageList(){ImageSize=new Size(40,40),ColorDepth=ColorDepth.Depth32Bit};
     readonly TextBox search=new TextBox(),itemId=new TextBox();
-    readonly ComboBox mods=new ComboBox();
+    readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
     readonly Label count=new Label();
     readonly Button prev=new Button(),next=new Button(),add=new Button();
     int page,generation;
@@ -400,7 +554,7 @@ internal sealed class CatalogPickerForm : Form {
         list.DoubleClick+=(s,e)=>SelectItem();add.Click+=(s,e)=>SelectItem();
         itemId.TextChanged+=(s,e)=>add.Enabled=!String.IsNullOrWhiteSpace(itemId.Text);
         add.Enabled=false;
-        Shown+=(s,e)=>{Render();search.Focus();};
+        Appearance.Apply(this);Shown+=(s,e)=>{Render();search.Focus();};
         FormClosed+=(s,e)=>{generation++;images.Dispose();};
     }
     void SelectItem(){
@@ -433,6 +587,8 @@ internal sealed class CatalogPickerForm : Form {
         }
     }
 }
+
+
 
 
 

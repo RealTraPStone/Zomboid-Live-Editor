@@ -23,7 +23,7 @@ internal sealed class UpdateRelease {
 }
 internal sealed class EditorUpdates {
     internal const string Repository="RealTraPStone/Zomboid-Live-Editor";
-    internal const string DesktopVersion="0.14";
+    internal const string DesktopVersion="0.15";
     internal const string BundledServerVersion="0.12";
     internal const string DesktopAsset="Zomboid-Live-Editor.exe";
     internal const string ServerAsset="ZomboidLiveEditorServer.jar";
@@ -135,7 +135,7 @@ internal sealed class ServerInstallForm:Form {
         var buttons=new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false};export.Text="JAR herunterladen";export.Width=155;install.Text="Über SFTP installieren";install.Width=176;buttons.Controls.Add(export);buttons.Controls.Add(install);table.Controls.Add(buttons,0,7);table.SetColumnSpan(buttons,2);
         status.AutoSize=false;status.Dock=DockStyle.Fill;status.Text="Für SFTP werden die AMP-Dateimanager-Zugangsdaten und WinSCP benötigt. Die JAR kann auch lokal heruntergeladen werden. Nach der SFTP-Installation muss der Dedicated Server neu gestartet werden.";table.Controls.Add(status,0,8);table.SetColumnSpan(status,2);
         Controls.Add(table);
-        export.Click+=async(s,e)=>await Export();install.Click+=async(s,e)=>await Install();
+        export.Click+=async(s,e)=>await Export();install.Click+=async(s,e)=>await Install();Appearance.Apply(this);
     }
     void Field(TableLayoutPanel table,int row,string name,TextBox input,string value){
         table.Controls.Add(new Label(){Text=name,AutoSize=true,Margin=new Padding(3,9,3,3)},0,row);
@@ -239,5 +239,6 @@ internal sealed class ServerInstallForm:Form {
         }
     }
 }
+
 
 

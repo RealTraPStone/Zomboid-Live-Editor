@@ -26,3 +26,6 @@ Die Anwendung bundelt eine Node.js-Laufzeit. Deren Open-Source-Lizenz und Dritta
 
 Die Server-Erweiterung wurde gegen die Klassen von Build 42.23.0 und mit simulierten Spielobjekten getestet. Ein Praxistest nach Spielversion-Updates ist erforderlich.
 
+## Oberfläche
+Version 0.15 bietet sechs Ansichten, vier Themes, eigene Akzentfarben, einstellbare Schriftgröße, Item-Icon-Größe, Listen- und Rasteransicht sowie eine frei wählbare Startansicht. Die Darstellung wird lokal gespeichert.
+
