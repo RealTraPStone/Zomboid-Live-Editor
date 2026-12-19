@@ -1,0 +1,4 @@
+Premain-Class: zle.Agent
+Can-Redefine-Classes: false
+
+

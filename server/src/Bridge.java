@@ -1,0 +1,352 @@
+package zle;
+import java.lang.reflect.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.sql.*;
+import java.nio.*;
+import java.nio.file.*;
+
+public final class Bridge {
+    private static long last;
+    private static final String SERVER="zombie.network.GameServer";
+    private static Class<?> type(String name)throws Exception{return Class.forName(name);}
+    private static Object field(String className,String name)throws Exception{return type(className).getField(name).get(null);}
+    private static Class<?> boxed(Class<?> p){
+        if(p==int.class)return Integer.class;if(p==short.class)return Short.class;if(p==long.class)return Long.class;
+        if(p==float.class)return Float.class;if(p==double.class)return Double.class;if(p==boolean.class)return Boolean.class;
+        if(p==byte.class)return Byte.class;if(p==char.class)return Character.class;return p;
+    }
+    private static Object invoke(Class<?> owner,Object target,String name,Object... args)throws Exception{
+        for(Method m:owner.getMethods()){
+            if(!m.getName().equals(name)||m.getParameterCount()!=args.length||Modifier.isStatic(m.getModifiers())!=(target==null))continue;
+            Class<?>[] params=m.getParameterTypes();boolean match=true;
+            for(int i=0;i<args.length;i++)if(args[i]==null?params[i].isPrimitive():!boxed(params[i]).isInstance(args[i])){match=false;break;}
+            if(match)return m.invoke(target,args);
+        }
+        throw new NoSuchMethodException(owner.getName()+"."+name);
+    }
+    private static Object call(Object target,String name,Object... args)throws Exception{return invoke(target.getClass(),target,name,args);}
+    private static Object stat(String owner,String name,Object... args)throws Exception{return invoke(type(owner),null,name,args);}
+    private static List<?> list(Object value){return (List<?>)value;}
+    private static int number(Object value){return ((Number)value).intValue();}
+    private static String text(Object value){return String.valueOf(value).replaceAll("[\\p{Cntrl}]"," ");}
+    private static String row(Object... values){StringJoiner out=new StringJoiner("\t");for(Object value:values)out.add(text(value));return out.toString();}
+    private static String decode(String encoded){return encoded.equals("-")?"":new String(Base64.getUrlDecoder().decode(encoded),StandardCharsets.UTF_8);}
+    private static String response(boolean ok,String value){return "ZLE1 "+(ok?"OK ":"ERR ")+Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));}
+    public static String dispatch(String command){
+        if(command==null||!command.startsWith("zle1 ")){
+            try{return (String)stat(SERVER,"zleOriginalRcon",command);}catch(Throwable e){return "Server command failed: "+e.getClass().getSimpleName();}
+        }
+        try{
+            if(command.length()>1200)return response(false,"Request too long");
+            String[] parts=command.split(" ",-1);
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.12");
+            if(parts.length!=5)return response(false,"Invalid request");
+            long now=System.nanoTime();if(last!=0&&now-last<750_000_000L)return response(false,"Wait one second");last=now;
+            String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
+                        if(name.isEmpty()||name.length()>100||key.length()>120||value.length()>120)return response(false,"Invalid parameters");
+            if(parts[1].equals("roster"))return response(true,offlineRoster(value));
+            if(name.startsWith("@"))return response(true,offlineExecute(Integer.parseInt(name.substring(1)),parts[1],key,value));
+            Object player=null;
+            for(Object p:list(stat(SERVER,"getPlayers")))if(name.equals(call(p,"getUsername"))){player=p;break;}
+            if(player==null||Boolean.TRUE.equals(call(player,"isDead")))return response(false,"Player offline or dead");
+            String operation=parts[1];
+            if(operation.equals("savePlayer")){queuePlayerSave(player);return response(true,"Player save queued");}
+            boolean mutation=Set.of("add","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(operation);
+            if(mutation&&stat(SERVER,"getConnectionFromPlayer",player)==null)return response(false,"Player connection unavailable");
+            String result=execute(player,operation,key,value,false);
+            if(mutation){
+                queuePlayerSave(player);
+                result+="; player save queued";
+            }
+            if(result.length()>45000)return response(false,"Response too large");
+            return response(true,result);
+        }catch(Throwable e){
+            Throwable cause=e instanceof InvocationTargetException&&e.getCause()!=null?e.getCause():e;
+            String message=cause.getMessage();
+            System.err.println("[ZLE] "+cause.getClass().getSimpleName()+": "+message);
+            return response(false,message==null?cause.getClass().getSimpleName():message);
+        }
+    }
+    private static void collect(Object inventory,List<Object> items,int depth)throws Exception{
+        if(depth>8||items.size()>=2000)return;
+        for(Object item:list(call(inventory,"getItems"))){
+            if(items.size()>=2000)return;items.add(item);
+            if(type("zombie.inventory.types.InventoryContainer").isInstance(item))collect(call(item,"getInventory"),items,depth+1);
+        }
+    }
+    private static void queuePlayerSave(Object player)throws Exception{
+        Object connection=stat(SERVER,"getConnectionFromPlayer",player);
+        if(connection==null)throw new IllegalStateException("Player connection unavailable");
+        int slot=number(call(player,"getIndex"));
+        if(slot<0||slot>=4)throw new IllegalStateException("Invalid player save slot");
+        Object db=database();
+        synchronized(db){
+            call(db,"serverUpdateNetworkCharacter",player,slot,connection);
+        }
+    }
+    private static void packet(Object player,String packet,Object... args)throws Exception{
+        Object packetType=field("zombie.network.PacketTypes$PacketType",packet);
+        stat("zombie.network.packets.INetworkPacket","send",player,packetType,args);
+    }
+    private static Object find(List<?> values,String id,String name)throws Exception{
+        for(Object item:values)if(id.equals(String.valueOf(call(item,name))))return item;
+        throw new IllegalArgumentException("Entry not found");
+    }
+    private static int bounded(String value,int min,int max){int n=Integer.parseInt(value);if(n<min||n>max)throw new IllegalArgumentException("Value outside "+min+".."+max);return n;}
+    private static Object database()throws Exception{
+        Object db=stat("zombie.savefile.ServerPlayerDB","getInstance");
+        if(db==null)throw new IllegalStateException("Character database unavailable");
+        Class<?> cls=db.getClass();
+        if(!Modifier.isSynchronized(cls.getMethod("process").getModifiers())||
+           !Modifier.isSynchronized(cls.getMethod("serverLoadNetworkCharacter",int.class,String.class).getModifiers()))
+            throw new IllegalStateException("Database coordination unavailable; offline editing disabled");
+        return db;
+    }
+    private static Connection connection(Object db)throws Exception{
+        Connection c=(Connection)db.getClass().getField("conn").get(db);
+        if(c==null||c.isClosed()||c.getAutoCommit())throw new IllegalStateException("Character database unavailable");
+        return c;
+    }
+    private static String world()throws Exception{return (String)stat("zombie.core.Core","gameSaveWorld");}
+    private static boolean online(String user,String split)throws Exception{
+        for(Object p:list(stat(SERVER,"getPlayers"))){
+            String name=String.valueOf(call(p,"getUsername"));
+            if(name.equalsIgnoreCase(user)||name.equalsIgnoreCase(split))return true;
+        }
+        Map<?,?> connections=(Map<?,?>)field(SERVER,"UserNameToPlayerMap");
+        for(Object name:connections.keySet())if(String.valueOf(name).equalsIgnoreCase(user)||String.valueOf(name).equalsIgnoreCase(split))return true;
+        return false;
+    }
+    private static void noPending(Object db,String user,String split,String steam)throws Exception{
+        Field queueField=db.getClass().getDeclaredField("charactersToSave");queueField.setAccessible(true);
+        Iterable<?> queue=(Iterable<?>)queueField.get(db);
+        for(Object entry:queue){
+            Class<?> cls=entry.getClass();Field u=cls.getDeclaredField("username"),s=cls.getDeclaredField("splitUsername"),t=cls.getDeclaredField("steamid");
+            u.setAccessible(true);s.setAccessible(true);t.setAccessible(true);
+            if(user.equalsIgnoreCase(String.valueOf(u.get(entry)))||split.equalsIgnoreCase(String.valueOf(s.get(entry)))||(!steam.isEmpty()&&steam.equals(String.valueOf(t.get(entry)))))
+                throw new IllegalStateException("Player save pending; wait and retry");
+        }
+    }
+    private static String offlineRoster(String value)throws Exception{
+        int offset=bounded(value,0,1000000);Object db=database();List<String> rows=new ArrayList<>();
+        synchronized(db){
+            Connection c=connection(db);
+            try(PreparedStatement p=c.prepareStatement("SELECT id,username,name,playerIndex,isDead,splitUsername FROM networkPlayers WHERE world=? ORDER BY username,playerIndex,id LIMIT 100 OFFSET ?")){
+                p.setString(1,world());p.setInt(2,offset);
+                try(ResultSet r=p.executeQuery()){
+                    while(r.next()){String user=Objects.toString(r.getString(2),""),split=Objects.toString(r.getString(6),"");String state=r.getBoolean(5)?"Dead":online(user,split)?"Online":"Offline";rows.add(row(r.getInt(1),user,r.getString(3),r.getInt(4),state));}
+                }
+            }
+        }
+        return String.join("\n",rows);
+    }
+    private static Object loadDetached(byte[] data,int version,int slot)throws Exception{
+        Class<?> worldType=type("zombie.iso.IsoWorld");Object w=worldType.getField("instance").get(null);
+        Object cell=worldType.getField("currentCell").get(w);
+        Object player=type("zombie.characters.IsoPlayer").getConstructor(type("zombie.iso.IsoCell")).newInstance(cell);
+        try{
+            player.getClass().getField("serverPlayerIndex").setInt(player,slot);
+            call(player,"load",ByteBuffer.wrap(data),version);
+            player.getClass().getField("remote").setBoolean(player,true);
+            if(Boolean.TRUE.equals(call(player,"isDead")))throw new IllegalStateException("Character dead");
+            return player;
+        }finally{
+            // The object is only used for serialization, never added to the active player collection.
+            for(String collection:new String[]{"getObjectList","getAddList","getRemoveList"}){
+                Object objects=call(cell,collection);
+                if(objects instanceof Collection)((Collection<?>)objects).remove(player);
+            }
+        }
+    }
+    private static byte[] serialize(Object player)throws Exception{
+        ByteBuffer buffer=ByteBuffer.allocate(1048576);
+        call(player,"save",buffer);
+        return Arrays.copyOf(buffer.array(),buffer.position());
+    }
+    private static void backup(int id,int version,byte[] original)throws Exception{
+        Object fs=field("zombie.ZomboidFileSystem","instance");
+        Path directory=Paths.get((String)call(fs,"getCurrentSaveDir"),"zle-backups");
+        Files.createDirectories(directory);
+        Path file=directory.resolve("character-"+id+"-v"+version+"-"+System.currentTimeMillis()+"-"+UUID.randomUUID()+".bin");
+        Files.write(file,original,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);
+    }
+    private static String offlineExecute(int id,String action,String key,String value)throws Exception{
+        if(id<=0)throw new IllegalArgumentException("Invalid character ID");
+        boolean read=Set.of("inventory","skills","traits","health").contains(action);
+        if(!read&&!Set.of("add","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
+        Object db=database();
+        synchronized(db){
+            Connection c=connection(db);
+            String currentWorld=world(),user,split,steam;
+            int version,slot;byte[] original;
+            try(PreparedStatement p=c.prepareStatement("SELECT username,splitUsername,steamid,playerIndex,worldversion,isDead,data FROM networkPlayers WHERE id=? AND world=?")){
+                p.setInt(1,id);p.setString(2,currentWorld);
+                try(ResultSet r=p.executeQuery()){
+                    if(!r.next())throw new IllegalArgumentException("Character not found");
+                    user=Objects.toString(r.getString(1),"");split=Objects.toString(r.getString(2),"");steam=Objects.toString(r.getString(3),"");slot=r.getInt(4);version=r.getInt(5);
+                    if(r.getBoolean(6))throw new IllegalStateException("Character is dead");
+                    original=r.getBytes(7);
+                }
+            }
+            if(user.isEmpty()||online(user,split))throw new IllegalStateException("Character online; use live editor");
+            noPending(db,user,split,steam);
+            if(original==null||original.length==0||original.length>1048576||version!=number(stat("zombie.iso.IsoWorld","getWorldVersion")))throw new IllegalStateException("Unsupported or outdated character data");
+            Object player=loadDetached(original,version,slot);
+            String result=execute(player,action,key,value,true);
+            if(read)return result;
+            byte[] updated=serialize(player);
+            if(updated.length==0)throw new IllegalStateException("Empty character data");
+            // Revalidate the serialized data with the game's own loader before any database write.
+            loadDetached(updated,version,slot);
+            if(online(user,split))throw new IllegalStateException("Character reconnected; edit cancelled");
+            noPending(db,user,split,steam);
+            backup(id,version,original);
+            Savepoint savepoint=c.setSavepoint();
+            try(PreparedStatement p=c.prepareStatement("UPDATE networkPlayers SET data=? WHERE id=? AND world=? AND worldversion=? AND COALESCE(isDead,0)=0 AND data=?")){
+                p.setBytes(1,updated);p.setInt(2,id);p.setString(3,currentWorld);p.setInt(4,version);p.setBytes(5,original);
+                if(p.executeUpdate()!=1)throw new IllegalStateException("Character record changed; reload");
+                c.commit();
+            }catch(Exception e){try{c.rollback(savepoint);}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
+            return "Saved offline; applies at next login";
+        }
+    }
+    private static String bulk(Object player,String action,boolean offline)throws Exception{
+        Object xp=call(player,"getXp");
+        ByteBuffer snapshot=ByteBuffer.allocate(1048576);
+        call(xp,"save",snapshot);snapshot.flip();
+        int changed=0;
+        try{
+            if(action.equals("maxSkills")){
+                List<?> perks=list(field("zombie.characters.skills.PerkFactory","PerkList"));
+                if(perks.size()>500)throw new IllegalStateException("Too many registered skills for a single operation");
+                Object none=field("zombie.characters.skills.PerkFactory$Perks","None");
+                Set<Object> handled=new HashSet<>();
+                for(Object definition:perks){
+                    if(call(definition,"getParent")==none)continue;
+                    Object perk=call(definition,"getType");
+                    if(!handled.add(perk))continue;
+                    if(number(call(player,"getPerkLevel",perk))!=10){call(player,"setPerkLevelDebug",perk,10);changed++;}
+                    call(xp,"setXPToLevel",perk,10);
+                }
+            }else{
+                List<?> defs=list(stat("zombie.characters.traits.CharacterTraitDefinition","getTraits"));
+                if(defs.size()>500)throw new IllegalStateException("Too many registered traits for a single operation");
+                Object traits=call(player,"getCharacterTraits");Set<Object> handled=new HashSet<>();
+                boolean positiveOnly=action.equals("allTraitsPositive");
+                if(positiveOnly){
+                    for(Object definition:defs){
+                        if(number(call(definition,"getCost"))>=0)continue;
+                        Object trait=call(definition,"getType");
+                        if(!handled.add(trait)||!Boolean.TRUE.equals(call(traits,"get",trait)))continue;
+                        call(traits,"set",trait,false);
+                        call(player,"modifyTraitXPBoost",trait,true);
+                        changed++;
+                    }
+                }
+                for(Object definition:defs){
+                    if(positiveOnly&&number(call(definition,"getCost"))<=0)continue;
+                    Object trait=call(definition,"getType");
+                    if(!handled.add(trait)||Boolean.TRUE.equals(call(traits,"get",trait)))continue;
+                    call(traits,"set",trait,true);
+                    call(player,"modifyTraitXPBoost",trait,false);
+                    changed++;
+                }
+            }
+            if(!offline)packet(player,"PlayerXp",player);
+            return "Updated "+changed+" entries";
+        }catch(Exception e){
+            try{
+                snapshot.rewind();
+                call(xp,"load",snapshot,number(stat("zombie.iso.IsoWorld","getWorldVersion")));
+                if(!offline)packet(player,"PlayerXp",player);
+            }catch(Exception rollback){e.addSuppressed(rollback);}
+            throw e;
+        }
+    }
+    private static String execute(Object player,String action,String key,String value,boolean offline)throws Exception{
+        if(action.equals("maxSkills")||action.equals("allTraits")||action.equals("allTraitsPositive"))return bulk(player,action,offline);
+        List<String> rows=new ArrayList<>();
+                if(action.equals("add")){
+            if(!key.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))throw new IllegalArgumentException("Invalid item ID");
+            Object inventory=call(player,"getInventory");
+            Object item=call(inventory,"AddItem",key);
+            if(item==null)throw new IllegalArgumentException("Unknown item ID");
+            if(!offline)stat(SERVER,"sendAddItemToContainer",inventory,item);
+            return "Applied";
+        }
+        if(action.equals("inventory")||action.equals("remove")||action.equals("condition")){
+            List<Object> items=new ArrayList<>();collect(call(player,"getInventory"),items,0);
+            if(action.equals("inventory")){
+                int offset=bounded(value,0,2000);
+                for(int i=offset;i<Math.min(offset+100,items.size());i++){
+                    Object item=items.get(i);
+                    rows.add(row(call(item,"getID"),call(item,"getName"),call(item,"getFullType"),call(item,"getCondition"),call(item,"getConditionMax"),call(item,"isEquipped")));
+                }
+                return String.join("\n",rows);
+            }
+            Object item=find(items,key,"getID"), container=call(item,"getContainer");
+            if(container==null)throw new IllegalArgumentException("Item no longer in inventory");
+            if(action.equals("remove")){
+                if(Boolean.TRUE.equals(call(item,"isEquipped"))||item==call(player,"getPrimaryHandItem")||item==call(player,"getSecondaryHandItem"))throw new IllegalArgumentException("Unequip item first");
+                if(type("zombie.inventory.types.InventoryContainer").isInstance(item)&&!list(call(call(item,"getInventory"),"getItems")).isEmpty())throw new IllegalArgumentException("Empty container first");
+                if(!offline)stat(SERVER,"sendRemoveItemFromContainer",container,item);call(container,"Remove",item);
+            }else{
+                int condition=bounded(value,0,number(call(item,"getConditionMax")));
+                call(item,"setCondition",condition);if(!offline)packet(player,"SyncItemFields",player,item);
+            }
+            return "Applied";
+        }
+        if(action.equals("skills")||action.equals("level")){
+            List<?> perks=list(field("zombie.characters.skills.PerkFactory","PerkList"));
+            Object xp=call(player,"getXp");
+            Object none=field("zombie.characters.skills.PerkFactory$Perks","None");
+            if(action.equals("skills")){
+                for(Object perk:perks){if(call(perk,"getParent")==none)continue;Object p=call(perk,"getType");
+                    rows.add(row(call(perk,"getId"),call(perk,"getName"),call(player,"getPerkLevel",p),call(xp,"getXP",p)));}
+                return String.join("\n",rows);
+            }
+            Object definition=find(perks,key,"getId");
+            if(call(definition,"getParent")==none)throw new IllegalArgumentException("Not a skill");
+            Object perk=call(definition,"getType");int target=bounded(value,0,10),current=number(call(player,"getPerkLevel",perk));
+            if(offline)call(player,"setPerkLevelDebug",perk,target);else for(int i=0;i<Math.abs(target-current);i++){if(target>current)call(player,"LevelPerk",perk,false);else call(player,"LoseLevel",perk);}
+            call(xp,"setXPToLevel",perk,target);if(!offline)packet(player,"PlayerXp",player);return "Applied";
+        }
+        if(action.equals("traits")||action.equals("trait")){
+            List<?> defs=list(stat("zombie.characters.traits.CharacterTraitDefinition","getTraits"));
+            Object traits=call(player,"getCharacterTraits");
+            if(action.equals("traits")){
+                for(Object def:defs){Object t=call(def,"getType");rows.add(row(t,call(def,"getUIName"),call(traits,"get",t),call(def,"getCost")));if(rows.size()>=500)break;}
+                return String.join("\n",rows);
+            }
+            Object trait=null;
+            for(Object def:defs){Object t=call(def,"getType");if(t.toString().equals(key)){trait=t;break;}}
+            if(trait==null||(!value.equals("true")&&!value.equals("false")))throw new IllegalArgumentException("Unknown trait or value");
+            boolean desired=Boolean.parseBoolean(value);
+            if(!Boolean.valueOf(desired).equals(call(traits,"get",trait))){
+                call(traits,"set",trait,desired);call(player,"modifyTraitXPBoost",trait,!desired);
+            }
+            if(!offline)packet(player,"PlayerXp",player);return "Applied";
+        }
+        Object body=call(player,"getBodyDamage");
+        List<?> parts=list(call(body,"getBodyParts"));
+        if(action.equals("health")){
+            rows.add(row("total","Overall",call(body,"getOverallBodyHealth"),call(body,"IsInfected")));
+            for(int i=0;i<parts.size();i++){Object part=parts.get(i);rows.add(row(i,call(part,"getType"),call(part,"getHealth"),call(part,"bleeding"),call(part,"bitten"),call(part,"scratched"),call(part,"isInfectedWound")));}
+            return String.join("\n",rows);
+        }
+        if(action.equals("heal")||action.equals("healPart")){
+            if(action.equals("heal")){call(body,"RestoreToFullHealth");if(!offline)for(Object part:parts)packet(player,"BodyPartSync",part,0xFFFFFFFFFFFL);}
+            else{Object part=parts.get(bounded(key,0,parts.size()-1));call(part,"RestoreToFullHealth");if(!offline)packet(player,"BodyPartSync",part,0xFFFFFFFFFFFL);}
+            call(body,"calculateOverallHealth");return "Applied";
+        }
+        throw new IllegalArgumentException("Unknown operation");
+    }
+}
+
+
+
+
+
+
+

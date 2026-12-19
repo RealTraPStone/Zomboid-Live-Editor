@@ -1,0 +1,132 @@
+package zle;
+import java.io.*;
+import java.lang.instrument.*;
+import java.security.*;
+import java.util.*;
+
+public final class Agent {
+    public static void premain(String args, Instrumentation inst) {
+        try {
+            inst.addTransformer(new Hook());
+            System.out.println("[ZLE] Server agent installed; awaiting GameServer RCON.");
+        }catch(Throwable e){System.err.println("[ZLE] Agent could not initialize: "+e);}
+    }
+    static final class Hook implements ClassFileTransformer {
+        public byte[] transform(ClassLoader loader,String name,Class<?> redef,ProtectionDomain domain,byte[] bytes) {
+                        if("zombie/savefile/ServerPlayerDB".equals(name)){
+                try{byte[] result=lockDatabase(bytes);System.out.println("[ZLE] Character database coordination ready.");return result;}
+                catch(Throwable e){System.err.println("[ZLE] Offline editing unavailable: "+e);return null;}
+            }
+            if(!"zombie/network/GameServer".equals(name))return null;
+            try{
+                byte[] result=patch(bytes);
+                System.out.println("[ZLE] RCON extension ready.");
+                return result;
+            }catch(Throwable e){System.err.println("[ZLE] RCON hook skipped: "+e);return null;}
+        }
+    }
+    private static void skip(DataInputStream in,int bytes)throws IOException{
+        if(bytes<0)throw new IOException("Invalid class file");
+        while(bytes>0){int amount=in.skipBytes(bytes);if(amount<=0)throw new EOFException();bytes-=amount;}
+    }
+    private static void attributes(DataInputStream in)throws IOException{
+        int count=in.readUnsignedShort();
+        for(int i=0;i<count;i++){in.readUnsignedShort();skip(in,in.readInt());}
+    }
+    private static int pos(byte[] bytes,DataInputStream in)throws IOException{return bytes.length-in.available();}
+    static byte[] lockDatabase(byte[] original)throws IOException{
+        byte[] bytes=original.clone();
+        DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));
+        if(in.readInt()!=0xCAFEBABE)throw new IOException("Invalid class");
+        skip(in,4);int count=in.readUnsignedShort();String[] utf=new String[count];
+        for(int i=1;i<count;i++){
+            int tag=in.readUnsignedByte();
+            switch(tag){
+                case 1:utf[i]=in.readUTF();break;
+                case 3:case 4:skip(in,4);break;
+                case 5:case 6:skip(in,8);i++;break;
+                case 7:case 8:case 16:case 19:case 20:skip(in,2);break;
+                case 9:case 10:case 11:case 12:case 17:case 18:skip(in,4);break;
+                case 15:skip(in,3);break;
+                default:throw new IOException("Unknown constant-pool tag "+tag);
+            }
+        }
+        skip(in,6);skip(in,in.readUnsignedShort()*2);
+        int fields=in.readUnsignedShort();for(int i=0;i<fields;i++){skip(in,6);attributes(in);}
+        int methods=in.readUnsignedShort(),writes=0,loads=0,process=0;
+        Set<String> guarded=Set.of("process","serverUpdateNetworkCharacter","serverLoadNetworkCharacter","serverConvertNetworkCharacter","getNetworkUserSteamID","close");
+        for(int i=0;i<methods;i++){
+            int offset=pos(bytes,in),flags=in.readUnsignedShort();String name=utf[in.readUnsignedShort()];in.readUnsignedShort();
+            if(guarded.contains(name)&&(flags&8)==0){
+                int updated=flags|0x20;bytes[offset]=(byte)(updated>>8);bytes[offset+1]=(byte)updated;
+                if(name.equals("process"))process++;
+                if(name.equals("serverLoadNetworkCharacter"))loads++;
+                if(name.equals("serverUpdateNetworkCharacter"))writes++;
+            }
+            attributes(in);
+        }
+        if(process!=1||loads!=1||writes!=2)throw new IOException("Unexpected database methods");
+        return bytes;
+    }
+    static byte[] patch(byte[] bytes)throws IOException{
+        DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));
+        if(in.readInt()!=0xCAFEBABE)throw new IOException("Invalid class");
+        in.readUnsignedShort();in.readUnsignedShort();
+        int poolCount=in.readUnsignedShort();
+        if(poolCount>65528)throw new IOException("Constant pool full");
+        String[] utf=new String[poolCount];
+        for(int i=1;i<poolCount;i++){
+            int tag=in.readUnsignedByte();
+            switch(tag){
+                case 1:utf[i]=in.readUTF();break;
+                case 3:case 4:skip(in,4);break;
+                case 5:case 6:skip(in,8);i++;break;
+                case 7:case 8:case 16:case 19:case 20:skip(in,2);break;
+                case 9:case 10:case 11:case 12:case 17:case 18:skip(in,4);break;
+                case 15:skip(in,3);break;
+                default:throw new IOException("Unknown constant-pool tag "+tag);
+            }
+        }
+        int poolEnd=pos(bytes,in);
+        skip(in,6);int interfaces=in.readUnsignedShort();skip(in,interfaces*2);
+        int fields=in.readUnsignedShort();
+        for(int i=0;i<fields;i++){skip(in,6);attributes(in);}
+        int methodsStart=pos(bytes,in);int methods=in.readUnsignedShort();
+        int methodStart=-1,methodName=-1,methodDesc=-1,access=0;
+        for(int i=0;i<methods;i++){
+            int start=pos(bytes,in),flags=in.readUnsignedShort(),name=in.readUnsignedShort(),desc=in.readUnsignedShort();
+            if("zleOriginalRcon".equals(utf[name]))throw new IOException("Already patched");
+            if("rcon".equals(utf[name])&&"(Ljava/lang/String;)Ljava/lang/String;".equals(utf[desc])&&(flags&8)!=0){
+                if(methodStart>=0)throw new IOException("Duplicate method");
+                methodStart=start;methodName=name;methodDesc=desc;access=flags;
+            }
+            attributes(in);
+        }
+        int methodsEnd=pos(bytes,in);
+        if(methodStart<0)throw new IOException("Unsupported RCON signature");
+        ByteArrayOutputStream data=new ByteArrayOutputStream(bytes.length+256);DataOutputStream out=new DataOutputStream(data);
+        out.write(bytes,0,8);out.writeShort(poolCount+7);out.write(bytes,10,poolEnd-10);
+        int originalName=poolCount,bridgeName=poolCount+1,bridgeClass=poolCount+2,dispatchName=poolCount+3,nameType=poolCount+4,methodRef=poolCount+5,codeName=poolCount+6;
+        out.writeByte(1);out.writeUTF("zleOriginalRcon");
+        out.writeByte(1);out.writeUTF("zle/Bridge");
+        out.writeByte(7);out.writeShort(bridgeName);
+        out.writeByte(1);out.writeUTF("dispatch");
+        out.writeByte(12);out.writeShort(dispatchName);out.writeShort(methodDesc);
+        out.writeByte(10);out.writeShort(bridgeClass);out.writeShort(nameType);
+        out.writeByte(1);out.writeUTF("Code");
+        out.write(bytes,poolEnd,methodsStart-poolEnd);out.writeShort(methods+1);
+        int nameOffset=methodStart+2;
+        out.write(bytes,methodsStart+2,nameOffset-(methodsStart+2));
+        out.writeShort(originalName);out.write(bytes,nameOffset+2,methodsEnd-nameOffset-2);
+        out.writeShort(access);out.writeShort(methodName);out.writeShort(methodDesc);out.writeShort(1);
+        out.writeShort(codeName);out.writeInt(17);
+        out.writeShort(1);out.writeShort(1);out.writeInt(5);
+        out.writeByte(0x2a);out.writeByte(0xb8);out.writeShort(methodRef);out.writeByte(0xb0);
+        out.writeShort(0);out.writeShort(0);
+        out.write(bytes,methodsEnd,bytes.length-methodsEnd);
+        return data.toByteArray();
+    }
+}
+
+
+

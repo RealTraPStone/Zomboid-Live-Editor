@@ -1,0 +1,45 @@
+name: Build and publish release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - release-version.txt
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Validate release version
+        shell: pwsh
+        run: |
+          $tag=(Get-Content release-version.txt -Raw).Trim()
+          if($tag -notmatch '^v\d+\.\d+(\.\d+)?$'){ throw 'Invalid release tag' }
+          $version=$tag.Substring(1)
+          if((Get-Content desktop/Updates.cs -Raw) -notmatch ('DesktopVersion="'+[regex]::Escape($version)+'"')){throw 'Desktop and release version differ'}
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+      - name: Build assets
+        shell: pwsh
+        run: ./build.ps1
+      - name: Publish new stable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag=$env:RELEASE_TAG
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if($LASTEXITCODE -eq 0){Write-Host "Release already exists: $tag";exit 0}
+          gh release create $tag dist/Zomboid-Live-Editor.exe dist/ZomboidLiveEditorServer.jar dist/checksums.sha256 --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Zomboid Live Editor $tag" --generate-notes --latest
+          if($LASTEXITCODE -ne 0){throw 'Release publishing failed'}
+
