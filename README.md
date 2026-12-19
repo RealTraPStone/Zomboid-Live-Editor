@@ -1,67 +1,106 @@
 # Zomboid Live Editor
 
-Windows-Editor für Project Zomboid Build 42 mit RCON, lokalem Item-Katalog und serverseitiger Java-Erweiterung. Der Editor lädt vorhandene Spiel- und Workshop-Icons aus der lokalen Installation. Online- und Offline-Funktionen setzen die Server-JAR voraus.
+[Deutsch](README.md) | [English](README.en.md) | [Versionshinweise / Release notes](CHANGELOG.md)
+
+Windows-Editor für Project Zomboid Build 42 Dedicated Server. Verwalte Charaktere, Inventare und Spielstände über RCON, während der Server läuft. Die Java-Erweiterung wird auf dem Server installiert. Spieler benötigen dafür keine zusätzliche Mod.
+
+[**Aktuelle Version herunterladen**](https://github.com/RealTraPStone/Zomboid-Live-Editor/releases/latest)
+
+## Funktionen
+
+- RCON-Verbindung mit optional verschlüsselt gespeicherten Zugangsdaten.
+- Item-Katalog mit Suchfunktion, Kategorien, Mod-Filter, Stückzahlen und Icons aus der lokalen Spielinstallation.
+- Online- und Offline-Charaktere bearbeiten (Inventar, Fähigkeiten, Traits und Gesundheit).
+- Fähigkeiten maximieren, Traits einzeln bearbeiten, Fahrzeuge erzeugen und Spieler teleportieren.
+- Verstorbene Charaktere wiederbeleben, passende Inventarsicherung einschließlich Mod-Items zurückspielen und optional Zombies im Umkreis von 1–300 Feldern entfernen.
+- Admin-Chatbefehle zur Wiederbelebung.
+- Anpassbare Themes, Black Mode, Farben, Schriftgröße, Deutsch und Englisch.
+- Auto-Updater für den Editor und aktualisierte Server-JARs über GitHub.
 
 ## Installation
 
-Die aktuelle EXE aus GitHub Releases herunterladen und starten. RCON-Host, Port und Passwort eingeben. Verbindungsdaten können mit Windows-DPAPI verschlüsselt gespeichert werden.
+### 1. Voraussetzungen
 
-Die Server-JAR kann im Editor unter **Server-JAR installieren** heruntergeladen oder über SFTP installiert werden. Für SFTP ist WinSCP nötig. Die Server-JAR liegt im Arbeitsverzeichnis des Dedicated Servers. In den Java-Startargumenten muss `-javaagent:ZomboidLiveEditorServer.jar` gesetzt sein. Anschließend den Dedicated Server neu starten.
+Benötigt werden Windows für den Editor, ein Project Zomboid Build 42 Dedicated Server mit RCON und Zugriff auf die Serverdateien und JVM-Startoptionen. Eine lokale Steam-Installation von Project Zomboid ermöglicht den vollständigen lokalen Item-Katalog und die Darstellung vorhandener Spiel- und Workshop-Icons. Für die optionale SFTP-Installation wird [WinSCP](https://winscp.net/) mit SFTP-Zugang zum Server benötigt.
 
-Der Editor prüft beim Start auf neuere Versionsnummern und zeigt die Verfügbarkeit im Protokoll an. Über **Updates überprüfen** wird das aktuelle stabile Release geladen, per SHA-256 geprüft, die EXE ausgetauscht und das Programm neu gestartet.
+### 2. RCON einrichten
 
-## Release-Workflow
+1. Öffne die Konfiguration deines Dedicated Servers (Server-INI oder Hosting-Panel).
+2. Setze einen RCON-Port (z. B. 27015) und ein starkes RCON-Passwort. Speichere die Einstellungen und starte den Server neu, falls sie geändert wurden.
+3. Lade aus dem [aktuellen Release](https://github.com/RealTraPStone/Zomboid-Live-Editor/releases/latest) die Datei `Zomboid-Live-Editor.exe` herunter und starte sie.
+4. Öffne **Übersicht**, trage Server-IP/Host, RCON-Port und RCON-Passwort ein und klicke auf **Verbinden & Spieler laden**. Optional kannst du mit **Verbindung speichern** die Daten verschlüsselt für dein Windows-Konto speichern.
 
-Das Repository muss `RealTraPStone/Zomboid-Live-Editor` heißen. Der öffentliche Release-Kanal wird fest im Editor verwendet. Unter Actions kann der Workflow Build and publish release gestartet werden. Ein Push mit geänderter release-version.txt auf main startet ihn ebenfalls.
+RCON überträgt Daten im Klartext. Verwende ein vertrauenswürdiges lokales Netzwerk oder VPN; halte den RCON-Port vom öffentlichen Internet fern.
 
-Für eine neue Version:
-1. DesktopVersion in desktop/Updates.cs und Fenstertitel in desktop/native.cs hochsetzen.
-2. Bei Serveränderungen Bridge-Version in server/src/Bridge.java und BundledServerVersion in desktop/Updates.cs entsprechend setzen.
-3. release-version.txt aktualisieren, Änderungen committen und auf main pushen.
-4. Prüfen, dass ein neues stabiles GitHub Release mit folgenden drei Assets veröffentlicht wurde: Zomboid-Live-Editor.exe, ZomboidLiveEditorServer.jar, checksums.sha256.
+### 3. Server-Erweiterung installieren
 
-Build lokal: Windows PowerShell, Node.js 22, JDK 11 oder neuer und .NET Framework 4.x. `./build.ps1` erzeugt die drei Release-Dateien.
+Öffne **Übersicht → Server-JAR installieren**. Es gibt zwei Installationswege.
 
-Die Anwendung bundelt eine Node.js-Laufzeit. Deren Open-Source-Lizenz und Drittanbieterhinweise sind unter https://github.com/nodejs/node/blob/v22.x/LICENSE verfügbar. Keine Spielassets oder Zugangsdaten sind in diesem Repository enthalten.
+**Manuell**
 
-Die Server-Erweiterung wurde gegen die Klassen von Build 42.23.0 und mit simulierten Spielobjekten getestet. Ein Praxistest nach Spielversion-Updates ist erforderlich.
+1. Klicke **JAR herunterladen** oder lade `ZomboidLiveEditorServer.jar` direkt aus dem aktuellen Release.
+2. Speichere den Spielstand und beende den Dedicated Server.
+3. Lade die Datei mit dem Dateimanager oder SFTP in das Arbeitsverzeichnis des Dedicated Servers hoch (neben dem Server-Startprogramm, auf vielen Linux-Servern neben `start-server.sh`).
+4. Füge in den Java-/JVM-Startoptionen dieses Argument hinzu. Bei AMP lautet das Feld beispielsweise **Additional Java Startup Parameters**.
 
-## Oberfläche
-Version 0.15 bietet sechs Ansichten, vier Themes, eigene Akzentfarben, einstellbare Schriftgröße, Item-Icon-Größe, Listen- und Rasteransicht sowie eine frei wählbare Startansicht. Die Darstellung wird lokal gespeichert.
+```text
+-javaagent:ZomboidLiveEditorServer.jar
+```
 
-## Version 0.16
-Black Mode, abgerundete Elemente, frei wählbare Hintergrund-, Text- und Akzentfarben, Deutsch/Englisch und optional automatische Editor-Updates. Bei Änderungen des lokal installierten Steam-Builds wird der Item-Katalog aktualisiert. Der Editor greift beim Start nicht auf die Welt zu; Server-Spielupdates werden über die Hosting-Plattform oder SteamCMD verwaltet. Die verzögerte Suche, bedarfsabhängige Icon-Darstellung und begrenzte Textur-Cache-Größe reduzieren die lokale Last.
+5. Starte den Dedicated Server. Der Dateiname und der Pfad müssen zum Startargument passen. Bei abweichendem Arbeitsverzeichnis kannst du einen absoluten JAR-Pfad im Argument verwenden.
 
-## Version 0.17
-Adaptive Knopfgrößen, mitwachsende Dialogleisten und kontrastreiche deaktivierte Knöpfe. Tabellenkopf in den Dialogen passt sich an die verfügbare Breite an.
+**Über SFTP**
 
-Version 0.18 ergänzt responsive Such- und Filterleisten für besonders schmale Fenster und große Schrift.
+1. Installiere WinSCP auf dem Windows-PC.
+2. Öffne **Server-JAR installieren** und trage SFTP-Host, Port, Benutzer, Passwort und das absolute Remote-Verzeichnis des Dedicated Servers ein. Im SFTP-Dateibaum kann `/` bereits das Server-Arbeitsverzeichnis sein.
+3. Prüfe den SSH-Host-Fingerabdruck anhand der Angaben deines Servers. Klicke anschließend **Über SFTP installieren**. Optional speicherst du das Profil verschlüsselt mit **SFTP-Daten speichern**.
+4. Setze beim ersten Einrichten das oben gezeigte Java-Startargument und starte den Server neu. Bei einem Server-JAR-Update ist ebenfalls ein Server-Neustart nötig.
 
-Version 0.19 korrigiert die Kataloganzeige und verwendet für die Rasteransicht eigene auswählbare Kacheln mit Icons.
+Die JAR funktioniert serverseitig. In der Mod-Liste oder Steam-Workshop-Liste sind keine Einträge erforderlich.
 
-Version 0.20: Tools now feature clickable online players, localized skill lists, map spawn regions, and searchable vehicle variants with in-game category icons.
+### 4. Funktion prüfen
 
-Version 0.22: Item quantity from 1 to 100 in the catalog and online/offline inventory picker. Bulk inventory edits require server bridge v0.13.
+Verbinde den Editor nach dem Serverstart erneut über RCON. Öffne **Server-JAR installieren → Server-Version prüfen**. Die Server-Erweiterung sollte ihre installierte Versionsnummer melden. Alternativ sende im Editor unter **Konsole** den RCON-Befehl `zle1 ping`. Über **Spieler → Gespeicherte Charaktere** kannst du prüfen, ob die Charakterliste geladen wird.
 
-Version 0.23: Revive saved dead characters while the server is running. The player must disconnect first and the character record must still exist. The original data is backed up; saved skills, traits and inventory are retained, and health restored. Items no longer present in the record cannot be recovered. Requires bridge v0.14.
+### 5. Updates
 
-Version 0.24: private native backend and protected image endpoints, bounded catalog parsing, stricter RCON response validation, safer player selection and server synchronization, and a second integrity check immediately before executable replacement. RCON itself is plaintext; use a trusted network or VPN. Server bridge v0.15 includes the mutation safeguards.
+Klicke auf **Updates überprüfen** oder aktiviere die automatische Aktualisierung unter **Einstellungen**. Der Editor lädt das stabile GitHub-Release, prüft die SHA-256-Prüfsumme, ersetzt die EXE und startet sie neu. Bei einer neuen Server-Erweiterung installiere die aktualisierte JAR über den Editor und starte den Dedicated Server neu. Die gewöhnlichen Editor-Updates benötigen keinen Server-Neustart; die erforderliche JAR-Version steht in den [Versionshinweisen](CHANGELOG.md).
 
-Version 0.25: The server JAR installation dialog displays the required JVM startup argument and includes a copy button in German and English.
+## Wiederbelebung
 
-Version 0.26: Event-based death checkpoints save the native character data before the game transfers the inventory to the corpse. One checkpoint per account and character slot is kept in zle-death-backups in the current world save directory. A checkpoint is bound to the exact dead character record before restoration. Reviving restores nested and modded items from that checkpoint, assigns fresh item IDs, and validates the result. Corpses and other world loot are not modified. No polling or periodic inventory scans. Deaths before installation have no checkpoint. Requires server bridge v0.16 and one server restart after installation.
+Öffne **Spieler → Gespeicherte Charaktere**, wähle einen verstorbenen Offline-Charakter und verwende **Charakter wiederbeleben**. Die Zombie-Bereinigung kann aktiviert und der Radius eingestellt werden. Der Spieler muss während der Bearbeitung ausgeloggt bleiben und kann sich anschließend erneut verbinden.
 
-Version 0.27: Fix Black Mode selection and persistence by sharing the same theme list between the dropdown, preview buttons and saved settings.
+Seit v0.26 werden serverseitig beim Tod Charakterdaten vor dem Inventartransfer in den Leichnam gesichert. Eine passende Sicherung ist Voraussetzung für die vollständige Inventarwiederherstellung. Frühere Todesfälle ohne Sicherung können nicht vollständig wiederhergestellt werden. Offline-Änderungen werden vor dem Schreiben überprüft und der ursprüngliche Charakterdatensatz gesichert.
 
-Version 0.28: Tools fetch the authoritative vehicle registry from the connected server and revalidate each spawn. Vanilla and mod vehicles are matched with local game files; model and skin previews are rendered on demand from local FBX meshes, stock body parts and wheels where available, with vehicle-specific diagrams or skin textures as fallbacks. Server-only mods without local assets remain listed without an image. No vehicle artwork is included in the repository. Requires server bridge v0.17.
+Admins können auch die folgenden Befehle im Spielchat verwenden.
 
-Version 0.29: SFTP host, port, username, password, remote directory and SSH fingerprint can be saved using Windows DPAPI. Profiles are scoped to each configured RCON host and port and restored in the server installer. Successful SFTP installation also saves the profile.
+| Befehl | Wirkung |
+| --- | --- |
+| `/revive Spielername` | Wiederbeleben mit Inventar und standardmäßig 100 Feldern Zombie-Bereinigung |
+| `/revive Spielername 250` | Zombie-Bereinigung mit Radius 250 |
+| `/revive Spielername 0` | Wiederbeleben ohne Zombie-Bereinigung |
+| `/revive @123 100` | Gespeicherten Charakter anhand seiner ID auswählen |
 
-Version 0.30: Revived characters receive a persisted, one-time zombie clearance in a 100-tile horizontal radius. Loaded zombies are removed through the game's admin removal routine (reanimated player zombies are killed normally to preserve their corpse inventory). Work is batched, nearest zombies first, and a short clearance window after the player reconnects handles newly materialized zombies. Unloaded chunks are not forced to load. Pending clearance survives a server restart. Requires server bridge v0.18.
+Die Befehle benötigen die Admin-Rolle, eine passende Todessicherung und einen ausgeloggten Charakter. Die Server-Konsole unterstützt sie ebenfalls.
 
-Version 0.32: Optional zombie clearance (radius 1–300 tiles, default 100) and persistent desktop settings. Server admins can use /revive <username|@characterID> [radius 0–300] in the in-game chat or server console. A matching death inventory checkpoint is required; offline characters are restored with their nested and modded items. Radius 0 disables clearance. Requires server bridge v0.20 and one server restart.
+## Fehlerbehebung
 
-Version 0.33: Wider inventory action buttons for online and offline players, with full Add item, Remove item and Set condition labels in German and English.
+- **RCON antwortet nicht:** Host, Port, Passwort und lokale Firewall überprüfen. RCON- und Spielserver-Port sind unterschiedliche Ports.
+- **Server-Erweiterung antwortet nicht:** Dateiname, JAR-Pfad und Java-Startargument prüfen und den Server neu starten.
+- **Item- oder Fahrzeug-Icons fehlen:** Prüfe die lokale Spiel- und Workshop-Installation. Server-Mods ohne lokale Bilddaten können ohne Vorschau angezeigt werden.
+- **Keine passende Inventarsicherung:** Die Sicherung muss zur gespeicherten verstorbenen Figur gehören.
+- **Neue Spielversion:** Die Kompatibilität der Server-Erweiterung muss nach Build-42-Updates geprüft werden. Server-Spielupdates werden über das Hosting-Panel oder SteamCMD verwaltet.
 
-Version 0.34: Revival clears persistent fire, sleep and sedative effects, poison, infection, sickness and wounds. Full body health and restored inventory are validated after the character is serialized and reloaded before the database transaction commits. Requires server bridge v0.21 and a server restart.
+## Entwicklung und Releases
+
+Der Editor nutzt den öffentlichen Release-Kanal dieses Repositorys. Für einen lokalen Build benötigst du Windows PowerShell, Node.js 22, JDK 21 und .NET Framework 4.x. `./build.ps1` erstellt die Dateien unter `dist/`.
+
+1. Neue Desktop-Version in `desktop/Updates.cs` unter `DesktopVersion` setzen.
+2. Bei Serveränderungen die Bridge-Version in `server/src/Bridge.java` und `BundledServerVersion` in `desktop/Updates.cs` aktualisieren.
+3. `release-version.txt` und die zweisprachigen Versionshinweise aktualisieren und auf `main` pushen. Der Workflow **Build and publish release** erstellt das Release.
+4. Prüfen, dass das Release die EXE, die JAR und `checksums.sha256` enthält.
+
+Die eingebundelte Node.js-Laufzeit verwendet die [Node.js-Lizenz und Drittanbieterhinweise](https://github.com/nodejs/node/blob/v22.x/LICENSE). Spielassets werden aus lokalen Installationen gelesen und sind im Repository nicht enthalten.
+
+Die Server-Erweiterung wurde gegen Klassen aus Build 42.23.0 und mit simulierten Spielobjekten getestet. Ein Praxistest nach Spielversion-Updates ist erforderlich.
 
