@@ -49,6 +49,8 @@ internal class EditorForm:Form {
     string lastGameBuild="";bool gameChecking;int catalogRevision;
     Dictionary<string,List<Dictionary<string,object>>> itemIndex=new Dictionary<string,List<Dictionary<string,object>>>(StringComparer.OrdinalIgnoreCase);
     readonly ListView catalog=new ListView();
+    readonly FlowLayoutPanel catalogGrid=new FlowLayoutPanel(){Dock=DockStyle.Fill,AutoScroll=true,WrapContents=true,Tag="background",Padding=new Padding(4)};
+    CatalogTile selectedTile;
     readonly ImageList icons=new ImageList(){ImageSize=new Size(40,40),ColorDepth=ColorDepth.Depth32Bit};
     readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
     readonly ListBox players=new ListBox();
@@ -87,7 +89,7 @@ internal class EditorForm:Form {
         sidebar.Controls.Add(nav,0,1);
         var footer=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Tag="sidebar",Margin=new Padding(0)};
         footer.Controls.Add(new Label(){Text="VERSION "+EditorUpdates.DesktopVersion,AutoSize=true,Tag="muted",Margin=new Padding(2,6,0,1)});
-        footer.Controls.Add(new Label(){Text="Lokaler PC · RCON",AutoSize=true,Tag="muted",Margin=new Padding(2,0,0,0)});
+
         sidebar.Controls.Add(footer,0,2);shell.Controls.Add(sidebar,0,0);
         var main=new TableLayoutPanel(){Dock=DockStyle.Fill,RowCount=2,ColumnCount=1,Margin=new Padding(0),Padding=new Padding(22,16,22,18),Tag="background"};
         main.RowStyles.Add(new RowStyle(SizeType.Absolute,84));main.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -201,7 +203,7 @@ internal class EditorForm:Form {
         content.Controls.Add(filters,0,1);
         catalog.Dock=DockStyle.Fill;catalog.View=View.Details;catalog.FullRowSelect=true;catalog.HideSelection=false;catalog.MultiSelect=false;catalog.BorderStyle=BorderStyle.None;catalog.SmallImageList=icons;catalog.LargeImageList=icons;
         catalog.Columns.Add("Item",260);catalog.Columns.Add("Mod",170);catalog.Columns.Add("Kategorie",145);catalog.Columns.Add("Item-ID",260);catalog.SelectedIndexChanged+=async(s,e)=>await PreviewSelection();catalog.Resize+=(s,e)=>ResizeCatalogColumns();
-        content.Controls.Add(catalog,0,2);
+        var catalogHost=new Panel(){Dock=DockStyle.Fill,Tag="background",Margin=new Padding(0)};catalogHost.Controls.Add(catalog);catalogHost.Controls.Add(catalogGrid);content.Controls.Add(catalogHost,0,2);
         var paging=Row();StyleButton(prev,"Zurück",90);StyleButton(next,"Weiter",90);prev.Click+=(s,e)=>{currentPage--;RenderCatalog();};next.Click+=(s,e)=>{currentPage++;RenderCatalog();};paging.Controls.Add(prev);paging.Controls.Add(next);count.AutoSize=true;count.Tag="muted";count.Margin=new Padding(8,10,0,0);paging.Controls.Add(count);content.Controls.Add(paging,0,3);
         var inspector=Card();grid.Controls.Add(inspector,1,0);var a=Stack(inspector);Heading(a,"Gegenstand vergeben");
         itemPreview.Size=new Size(110,110);itemPreview.SizeMode=PictureBoxSizeMode.Zoom;itemPreview.Margin=new Padding(0,6,0,7);a.Controls.Add(itemPreview);
@@ -219,6 +221,9 @@ internal class EditorForm:Form {
         int ticket=++previewGeneration;
         if(catalog.SelectedItems.Count==0)return;
         var row=catalog.SelectedItems[0];var entry=row.Tag as Dictionary<string,object>;if(entry==null)return;
+        await SelectCatalogEntry(entry,ticket);
+    }
+    async Task SelectCatalogEntry(Dictionary<string,object> entry,int ticket){
         fields["item"].Text=V(entry,"id");selectedPreview.Text=V(entry,"name");
         var image=await CatalogIcon(entry);
         if(ticket!=previewGeneration||IsDisposed){if(image!=null)image.Dispose();return;}
@@ -275,7 +280,7 @@ internal class EditorForm:Form {
     void ApplyAppearance(){
         int size=Appearance.IconSize;
         if(icons.ImageSize.Width!=size){icons.ImageSize=new Size(size,size);}
-        catalog.View=Appearance.Current.Grid?View.LargeIcon:View.Details;
+        catalog.View=View.Details;catalog.Visible=!Appearance.Current.Grid;catalogGrid.Visible=Appearance.Current.Grid;if(Appearance.Current.Grid)catalogGrid.BringToFront();else catalog.BringToFront();
         Appearance.Apply(this);pageTitle.Text=Localization.T(activePage);pageDescription.Text=Localization.T(descriptions[activePage]);ResizeCatalogColumns();
     }
     bool Confirm(string message){return MessageBox.Show(Localization.T(message),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
@@ -388,15 +393,65 @@ internal class EditorForm:Form {
         if(activePage!="Item-Katalog"){generation++;return;}int ticket=++generation;string q=fields.ContainsKey("search")?fields["search"].Text.ToLowerInvariant():"";string selected=mods.SelectedItem==null?"Alle Mods":mods.SelectedItem.ToString();
         string category=categories.SelectedItem==null?"Alle Kategorien":categories.SelectedItem.ToString();var filtered=items.Where(i=>(selected=="Alle Mods"||V(i,"mod")==selected)&&(category=="Alle Kategorien"||V(i,"category")==category)&&(q==""||(V(i,"name")+" "+V(i,"id")+" "+V(i,"category")+" "+V(i,"mod")).ToLowerInvariant().Contains(q))).ToList();
         int max=Math.Max(0,(filtered.Count-1)/40);currentPage=Math.Max(0,Math.Min(max,currentPage));count.Text=filtered.Count+" "+Localization.T("Items")+"  |  "+Localization.T("Seite")+" "+(currentPage+1)+"/"+(max+1);prev.Enabled=currentPage>0;next.Enabled=currentPage<max;
-        catalog.BeginUpdate();catalog.Items.Clear();icons.Images.Clear();var page=filtered.Skip(currentPage*40).Take(40).ToList();foreach(var i in page){var row=new ListViewItem(V(i,"name"));row.Tag=i;row.SubItems.Add(V(i,"mod"));row.SubItems.Add(V(i,"category"));row.SubItems.Add(V(i,"id"));catalog.Items.Add(row);}catalog.EndUpdate();
-        for(int n=0;n<page.Count;n++){
-            if(ticket!=generation||IsDisposed)return;
-            using(var icon=await CatalogIcon(page[n])){
-                if(ticket!=generation||IsDisposed)return;
-                if(icon!=null){icons.Images.Add(icon);catalog.Items[n].ImageIndex=icons.Images.Count-1;}
+        var page=filtered.Skip(currentPage*40).Take(40).ToList();
+        bool grid=Appearance.Current.Grid;
+        catalog.BeginUpdate();catalog.Items.Clear();icons.Images.Clear();
+        catalogGrid.SuspendLayout();while(catalogGrid.Controls.Count>0)catalogGrid.Controls[0].Dispose();selectedTile=null;
+        foreach(var i in page){
+            var row=new ListViewItem(V(i,"name"));row.Tag=i;row.SubItems.Add(V(i,"mod"));row.SubItems.Add(V(i,"category"));row.SubItems.Add(V(i,"id"));catalog.Items.Add(row);
+            if(grid){
+                var tile=new CatalogTile(i);catalogGrid.Controls.Add(tile);
+                tile.Click+=async(s,e)=>{
+                    if(selectedTile!=null&&!selectedTile.IsDisposed){selectedTile.Selected=false;selectedTile.Invalidate();}
+                    selectedTile=tile;tile.Selected=true;tile.Invalidate();
+                    await SelectCatalogEntry(i,++previewGeneration);
+                };
             }
         }
+        catalog.EndUpdate();catalogGrid.ResumeLayout(true);
+        catalog.Visible=!grid;catalogGrid.Visible=grid;
+        if(grid){catalogGrid.BringToFront();catalogGrid.AutoScrollPosition=Point.Empty;}
+        else{catalog.BringToFront();catalog.Invalidate();}
+        for(int n=0;n<page.Count;n++){
+            if(ticket!=generation||IsDisposed)return;
+            Bitmap icon=await CatalogIcon(page[n]);
+            if(ticket!=generation||IsDisposed){if(icon!=null)icon.Dispose();return;}
+            if(icon==null)continue;
+            if(grid){((CatalogTile)catalogGrid.Controls[n]).SetIcon(icon);}
+            else{using(icon){icons.Images.Add(icon);catalog.Items[n].ImageIndex=icons.Images.Count-1;}}
+        }
     }
+}
+
+internal sealed class CatalogTile:Control{
+    Bitmap icon;
+    bool hover;
+    internal bool Selected;
+    public CatalogTile(Dictionary<string,object> entry){
+        Text=EditorForm.V(entry,"name");AccessibleName=Text;AccessibleRole=AccessibleRole.PushButton;
+        Size=new Size(142,112);Margin=new Padding(5);Cursor=Cursors.Hand;TabStop=true;Font=new Font("Segoe UI",Appearance.Current.FontSize);
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);
+    }
+    internal void SetIcon(Bitmap image){if(icon!=null)icon.Dispose();icon=image;Invalidate();}
+    protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
+    protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+    protected override void OnGotFocus(EventArgs e){Invalidate();base.OnGotFocus(e);}
+    protected override void OnLostFocus(EventArgs e){Invalidate();base.OnLostFocus(e);}
+    protected override bool IsInputKey(Keys keyData){if(keyData==Keys.Enter||keyData==Keys.Space)return true;return base.IsInputKey(keyData);}
+    protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Space){OnClick(EventArgs.Empty);e.Handled=true;}else base.OnKeyDown(e);}
+    protected override void OnPaint(PaintEventArgs e){
+        var p=Appearance.Colors;e.Graphics.Clear(p.Background);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+            int r=12,w=Width-1,h=Height-1;
+            path.AddArc(0,0,r,r,180,90);path.AddArc(w-r,0,r,r,270,90);path.AddArc(w-r,h-r,r,r,0,90);path.AddArc(0,h-r,r,r,90,90);path.CloseFigure();
+            using(var background=new SolidBrush(Selected?p.Selected:hover?p.Hover:p.Surface))e.Graphics.FillPath(background,path);
+            using(var border=new Pen(Selected||Focused?p.Accent:p.Border))e.Graphics.DrawPath(border,path);
+        }
+        if(icon!=null){int size=Math.Min(46,Appearance.IconSize+8);e.Graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;e.Graphics.DrawImage(icon,new Rectangle((Width-size)/2,8,size,size));}
+        else{using(var brush=new SolidBrush(p.Muted))e.Graphics.FillEllipse(brush,Width/2-3,28,6,6);}
+        TextRenderer.DrawText(e.Graphics,Text,Font,new Rectangle(7,57,Width-14,Height-63),p.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+    }
+    protected override void Dispose(bool disposing){if(disposing&&icon!=null){icon.Dispose();icon=null;}base.Dispose(disposing);}
 }
 
 internal sealed class LivePlayerForm : Form {
@@ -644,6 +699,7 @@ internal sealed class CatalogPickerForm : Form {
         }
     }
 }
+
 
 
 

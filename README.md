@@ -37,3 +37,5 @@ Adaptive Knopfgrößen, mitwachsende Dialogleisten und kontrastreiche deaktivier
 
 Version 0.18 ergänzt responsive Such- und Filterleisten für besonders schmale Fenster und große Schrift.
 
+Version 0.19 korrigiert die Kataloganzeige und verwendet für die Rasteransicht eigene auswählbare Kacheln mit Icons.
+
