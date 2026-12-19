@@ -12,7 +12,12 @@ internal sealed class AppearanceSettings {
     public bool Grid {get;set;}
     public string Density {get;set;}
     public string StartPage {get;set;}
-    public AppearanceSettings(){Theme="Graphit";Accent="";FontSize=10;Grid=false;Density="Komfortabel";StartPage="Übersicht";}
+    public string Language {get;set;}
+    public string BackgroundColor {get;set;}
+    public string TextColor {get;set;}
+    public bool AutoGameCheck {get;set;}
+    public bool AutoEditorUpdate {get;set;}
+    public AppearanceSettings(){Theme="Graphit";Accent="";FontSize=10;Grid=false;Density="Komfortabel";StartPage="Übersicht";Language="de";AutoGameCheck=true;AutoEditorUpdate=true;}
 }
 internal sealed class Palette {
     public Color Background,Surface,Sidebar,Field,Border,Text,Muted,Accent,AccentText,Hover,Selected;
@@ -20,12 +25,15 @@ internal sealed class Palette {
     public static Palette For(AppearanceSettings settings){
         Palette p;
         switch(settings.Theme){
+                        case "Black": p=new Palette(){Background=C("#050505"),Surface=C("#121212"),Sidebar=C("#090909"),Field=C("#080808"),Border=C("#292929"),Text=C("#F4F4F5"),Muted=C("#A7A7AD"),Accent=C("#78DFB6"),Hover=C("#202020"),Selected=C("#243E33")};break;
             case "Oliv": p=new Palette(){Background=C("#151B17"),Surface=C("#202A23"),Sidebar=C("#1A221D"),Field=C("#111812"),Border=C("#34473A"),Text=C("#E8EEE7"),Muted=C("#A7B9AB"),Accent=C("#B5D48A"),Hover=C("#2B392E"),Selected=C("#344A37")};break;
             case "Mitternacht":p=new Palette(){Background=C("#101521"),Surface=C("#182234"),Sidebar=C("#131B2B"),Field=C("#111A2A"),Border=C("#31435D"),Text=C("#EEF3FB"),Muted=C("#9EB0CB"),Accent=C("#8AB4F8"),Hover=C("#243249"),Selected=C("#31476B")};break;
             case "Hell":p=new Palette(){Background=C("#EEF2F6"),Surface=C("#FFFFFF"),Sidebar=C("#F8FAFC"),Field=C("#F4F7FA"),Border=C("#D5DCE5"),Text=C("#192634"),Muted=C("#576A7E"),Accent=C("#087E78"),Hover=C("#E6EEF2"),Selected=C("#CBECE8")};break;
             default:p=new Palette(){Background=C("#12171D"),Surface=C("#1C242E"),Sidebar=C("#172029"),Field=C("#111920"),Border=C("#334250"),Text=C("#E8EEF4"),Muted=C("#97A9B9"),Accent=C("#5DD6BD"),Hover=C("#283643"),Selected=C("#28524D")};break;
         }
         try{if(!String.IsNullOrEmpty(settings.Accent))p.Accent=C(settings.Accent);}catch{}
+        try{if(!String.IsNullOrEmpty(settings.BackgroundColor))p.Background=C(settings.BackgroundColor);}catch{}
+        try{if(!String.IsNullOrEmpty(settings.TextColor))p.Text=C(settings.TextColor);}catch{}
         double brightness=(p.Accent.R*0.299+p.Accent.G*0.587+p.Accent.B*0.114);
         p.AccentText=brightness>145?C("#10201F"):Color.White;
         return p;
@@ -36,6 +44,7 @@ internal static class Appearance {
     static readonly string FilePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZomboidLiveEditor","appearance.json");
     static readonly HashSet<ListView> styledLists=new HashSet<ListView>();
     static readonly HashSet<ComboBox> styledCombos=new HashSet<ComboBox>();
+    static readonly HashSet<Control> rounded=new HashSet<Control>();
     internal static AppearanceSettings Current=Load();
     internal static Palette Colors{get{return Palette.For(Current);}}
     internal static int IconSize{get{return Current.Density=="Kompakt"?32:Current.Density=="Groß"?48:40;}}
@@ -44,8 +53,8 @@ internal static class Appearance {
             if(File.Exists(FilePath)){
                 var result=json.Deserialize<AppearanceSettings>(File.ReadAllText(FilePath));
                 if(result!=null){
-                    if(!new[]{"Graphit","Oliv","Mitternacht","Hell"}.ContainsValue(result.Theme))result.Theme="Graphit";
-                    result.FontSize=Math.Max(9,Math.Min(13,result.FontSize));
+                    if(!new[]{"Graphit","Black","Oliv","Mitternacht","Hell"}.ContainsValue(result.Theme))result.Theme="Graphit";
+                    if(result.Language!="en")result.Language="de";result.FontSize=Math.Max(9,Math.Min(13,result.FontSize));
                     if(!new[]{"Kompakt","Komfortabel","Groß"}.ContainsValue(result.Density))result.Density="Komfortabel";
                     return result;
                 }
@@ -57,14 +66,14 @@ internal static class Appearance {
     internal static void Save(){Directory.CreateDirectory(Path.GetDirectoryName(FilePath));File.WriteAllText(FilePath,json.Serialize(Current));}
     internal static void Apply(Control root){
         var colors=Colors;
-        ApplyOne(root,colors);
+        ApplyOne(root,colors);Localization.Apply(root);
     }
     static Font NewFont(Control control,float size,FontStyle style){return new Font(control.Font.Name,size,style);}
     static void ApplyOne(Control c,Palette p){
         string role=Convert.ToString(c.Tag);
         if(c is Form){c.BackColor=p.Background;c.ForeColor=p.Text;}
         else if(c is Panel||c is TableLayoutPanel||c is FlowLayoutPanel){
-            c.BackColor=role=="background"?p.Background:role=="sidebar"?p.Sidebar:p.Surface;c.ForeColor=p.Text;
+            c.BackColor=role=="background"?p.Background:role=="sidebar"?p.Sidebar:p.Surface;c.ForeColor=p.Text;if(role=="card")Round(c,14);
         }else if(c is TextBox){
             c.BackColor=p.Field;c.ForeColor=p.Text;
             var text=(TextBox)c;text.BorderStyle=BorderStyle.FixedSingle;
@@ -82,7 +91,7 @@ internal static class Appearance {
             list.Invalidate();
         }else if(c is Button){
             var b=(Button)c;b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=p.Border;b.FlatAppearance.MouseOverBackColor=p.Hover;b.FlatAppearance.MouseDownBackColor=p.Selected;
-            b.Font=NewFont(c,Current.FontSize,role=="primary"||role=="nav-active"?FontStyle.Bold:FontStyle.Regular);
+            b.Font=NewFont(c,Current.FontSize,role=="primary"||role=="nav-active"?FontStyle.Bold:FontStyle.Regular);Round(b,8);
                         if(role.StartsWith("swatch:")){
                 string name=role.Substring(7);var preview=Palette.For(new AppearanceSettings(){Theme=name});
                 b.BackColor=preview.Surface;b.ForeColor=preview.Text;b.FlatAppearance.BorderColor=name==Current.Theme?p.Accent:preview.Border;b.FlatAppearance.BorderSize=name==Current.Theme?2:1;b.FlatAppearance.MouseOverBackColor=preview.Hover;
@@ -97,11 +106,26 @@ internal static class Appearance {
         }else if(c is CheckBox){c.BackColor=Color.Transparent;c.ForeColor=p.Text;c.Font=NewFont(c,Current.FontSize,FontStyle.Regular);}
         foreach(Control child in c.Controls)ApplyOne(child,p);
     }
+    static void Round(Control control,int radius){
+        if(rounded.Add(control)){
+            control.SizeChanged+=(sender,e)=>SetRound(control,radius);
+            control.Disposed+=(sender,e)=>rounded.Remove(control);
+        }
+        SetRound(control,radius);
+    }
+    static void SetRound(Control c,int radius){
+        if(c.Width<radius*2||c.Height<radius*2)return;
+        using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+            int d=radius*2,w=c.Width,h=c.Height;
+            path.AddArc(0,0,d,d,180,90);path.AddArc(w-d,0,d,d,270,90);path.AddArc(w-d,h-d,d,d,0,90);path.AddArc(0,h-d,d,d,90,90);path.CloseFigure();
+            Region old=c.Region;c.Region=new Region(path);if(old!=null)old.Dispose();
+        }
+    }
     static void DrawCombo(object sender,DrawItemEventArgs e){
         var box=(ComboBox)sender;var p=Colors;
         bool selected=(e.State&DrawItemState.Selected)!=0;
         using(var brush=new SolidBrush(selected?p.Selected:p.Field))e.Graphics.FillRectangle(brush,e.Bounds);
-        string text=e.Index>=0&&e.Index<box.Items.Count?box.GetItemText(box.Items[e.Index]):box.Text;
+        string text=Localization.T(e.Index>=0&&e.Index<box.Items.Count?box.GetItemText(box.Items[e.Index]):box.Text);
         TextRenderer.DrawText(e.Graphics,text,box.Font,new Rectangle(e.Bounds.X+7,e.Bounds.Y,e.Bounds.Width-10,e.Bounds.Height),p.Text,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
     }
     static void DrawHeader(object sender,DrawListViewColumnHeaderEventArgs e){
@@ -109,7 +133,7 @@ internal static class Appearance {
         using(var brush=new SolidBrush(p.Surface))e.Graphics.FillRectangle(brush,e.Bounds);
         using(var pen=new Pen(p.Border))e.Graphics.DrawLine(pen,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);
         var rect=new Rectangle(e.Bounds.X+10,e.Bounds.Y,e.Bounds.Width-14,e.Bounds.Height);
-        TextRenderer.DrawText(e.Graphics,e.Header.Text,((ListView)sender).Font,rect,p.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
+        TextRenderer.DrawText(e.Graphics,Localization.T(e.Header.Text),((ListView)sender).Font,rect,p.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
     }
     static void DrawItem(object sender,DrawListViewItemEventArgs e){if(((ListView)sender).View!=View.Details)e.DrawDefault=true;}
     static void DrawCell(object sender,DrawListViewSubItemEventArgs e){
@@ -134,9 +158,12 @@ internal static class Appearance {
         }
         Color text=e.ColumnIndex==0?p.Text:p.Muted;
         var bounds=new Rectangle(x,e.Bounds.Y,Math.Max(0,e.Bounds.Right-x-7),e.Bounds.Height);
-        TextRenderer.DrawText(e.Graphics,e.SubItem.Text,l.Font,bounds,text,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(e.Graphics,Localization.T(e.SubItem.Text),l.Font,bounds,text,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
         using(var pen=new Pen(p.Border))e.Graphics.DrawLine(pen,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);
     }
 }
+
+
+
 
 

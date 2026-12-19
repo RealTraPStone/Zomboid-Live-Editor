@@ -14,9 +14,10 @@ if($LASTEXITCODE -ne 0){throw 'Server compile failed'}
 if($LASTEXITCODE -ne 0){throw 'Server package failed'}
 & $csc /nologo /target:winexe /reference:System.Windows.Forms.dll "/out:$build\UpdateWorker.exe" desktop\UpdateWorker.cs
 if($LASTEXITCODE -ne 0){throw 'Updater worker compile failed'}
-& $csc /nologo /target:winexe /platform:anycpu /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /win32icon:desktop\ZomboidLiveEditor.ico "/out:$dist\Zomboid-Live-Editor.exe" "/resource:$build\node.exe.gz,node.exe.gz" /resource:desktop\editor.js,editor.js /resource:desktop\catalog.js,catalog.js /resource:desktop\index.html,index.html "/resource:$build\UpdateWorker.exe,UpdateWorker.exe" "/resource:$dist\ZomboidLiveEditorServer.jar,ZomboidLiveEditorServer.jar" desktop\native.cs desktop\Updates.cs desktop\Appearance.cs
+& $csc /nologo /target:winexe /platform:anycpu /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /win32icon:desktop\ZomboidLiveEditor.ico "/out:$dist\Zomboid-Live-Editor.exe" "/resource:$build\node.exe.gz,node.exe.gz" /resource:desktop\editor.js,editor.js /resource:desktop\catalog.js,catalog.js /resource:desktop\index.html,index.html "/resource:$build\UpdateWorker.exe,UpdateWorker.exe" "/resource:$dist\ZomboidLiveEditorServer.jar,ZomboidLiveEditorServer.jar" desktop\native.cs desktop\Updates.cs desktop\Appearance.cs desktop\Localization.cs
 if($LASTEXITCODE -ne 0){throw 'Editor compile failed'}
 $assets=@('Zomboid-Live-Editor.exe','ZomboidLiveEditorServer.jar')
 $assets | ForEach-Object {((Get-FileHash (Join-Path $dist $_) -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_)} | Set-Content -Encoding ascii "$dist\checksums.sha256"
+
 
 

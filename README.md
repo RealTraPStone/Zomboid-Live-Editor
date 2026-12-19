@@ -29,3 +29,6 @@ Die Server-Erweiterung wurde gegen die Klassen von Build 42.23.0 und mit simulie
 ## Oberfläche
 Version 0.15 bietet sechs Ansichten, vier Themes, eigene Akzentfarben, einstellbare Schriftgröße, Item-Icon-Größe, Listen- und Rasteransicht sowie eine frei wählbare Startansicht. Die Darstellung wird lokal gespeichert.
 
+## Version 0.16
+Black Mode, abgerundete Elemente, frei wählbare Hintergrund-, Text- und Akzentfarben, Deutsch/Englisch und optional automatische Editor-Updates. Bei Änderungen des lokal installierten Steam-Builds wird der Item-Katalog aktualisiert. Der Editor greift beim Start nicht auf die Welt zu; Server-Spielupdates werden weiterhin über AMP verwaltet. Die verzögerte Suche, bedarfsabhängige Icon-Darstellung und begrenzte Textur-Cache-Größe reduzieren die lokale Last.
+

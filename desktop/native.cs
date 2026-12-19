@@ -43,6 +43,11 @@ internal class EditorForm:Form {
     readonly EditorUpdates updates=new EditorUpdates();
     readonly Dictionary<string,TextBox> fields=new Dictionary<string,TextBox>();
     readonly Dictionary<int,Bitmap> pages=new Dictionary<int,Bitmap>();
+    readonly LinkedList<int> pageLru=new LinkedList<int>();
+    readonly System.Windows.Forms.Timer catalogSearchTimer=new System.Windows.Forms.Timer(){Interval=220},gameUpdateTimer=new System.Windows.Forms.Timer(){Interval=600000};
+    readonly Label localGameStatus=new Label();
+    string lastGameBuild="";bool gameChecking;int catalogRevision;
+    Dictionary<string,List<Dictionary<string,object>>> itemIndex=new Dictionary<string,List<Dictionary<string,object>>>(StringComparer.OrdinalIgnoreCase);
     readonly ListView catalog=new ListView();
     readonly ImageList icons=new ImageList(){ImageSize=new Size(40,40),ColorDepth=ColorDepth.Depth32Bit};
     readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
@@ -90,12 +95,12 @@ internal class EditorForm:Form {
         mast.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));mast.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,220));
         var titles=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Tag="background",Margin=new Padding(0),Padding=new Padding(0)};
         pageTitle.AutoSize=true;pageTitle.Tag="title";pageTitle.Margin=new Padding(0);pageDescription.AutoSize=true;pageDescription.Tag="muted";pageDescription.Margin=new Padding(1,3,0,0);titles.Controls.Add(pageTitle);titles.Controls.Add(pageDescription);mast.Controls.Add(titles,0,0);
-        status.Text="Startet …";status.Tag="accent";status.TextAlign=ContentAlignment.MiddleRight;status.Dock=DockStyle.Fill;mast.Controls.Add(status,1,0);main.Controls.Add(mast,0,0);
+        status.Text=Localization.T("Startet …");status.Tag="accent";status.TextAlign=ContentAlignment.MiddleRight;status.Dock=DockStyle.Fill;mast.Controls.Add(status,1,0);main.Controls.Add(mast,0,0);
         screenHost.Dock=DockStyle.Fill;screenHost.Tag="background";screenHost.Margin=new Padding(0);main.Controls.Add(screenHost,0,1);shell.Controls.Add(main,1,0);Controls.Add(shell);
         CreateOverview();CreatePlayers();CreateCatalog();CreateTools();CreateConsole();CreateSettings();
         string initial=screens.ContainsKey(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";
-        ShowScreen(initial);ApplyAppearance();RenderCatalog();
-        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>Stop();ResumeLayout(true);
+        catalogSearchTimer.Tick+=(sender,e)=>{catalogSearchTimer.Stop();currentPage=0;RenderCatalog();};gameUpdateTimer.Tick+=async(sender,e)=>await CheckGameFiles(false);ShowScreen(initial);ApplyAppearance();RenderCatalog();
+        Shown+=async(s,e)=>await Start();FormClosing+=(s,e)=>{catalogSearchTimer.Stop();gameUpdateTimer.Stop();Stop();};ResumeLayout(true);
     }
     Panel NewScreen(string name,string description){
         var screen=new Panel(){Dock=DockStyle.Fill,Tag="background",Visible=false,Margin=new Padding(0)};
@@ -104,13 +109,13 @@ internal class EditorForm:Form {
     void ShowScreen(string name){
         if(!screens.ContainsKey(name))return;
         activePage=name;foreach(var entry in screens)entry.Value.Visible=entry.Key==name;
-        screens[name].BringToFront();pageTitle.Text=name;pageDescription.Text=descriptions[name];
+        screens[name].BringToFront();pageTitle.Text=Localization.T(name);pageDescription.Text=Localization.T(descriptions[name]);if(name=="Item-Katalog"&&fields.ContainsKey("search"))RenderCatalog();
         foreach(var entry in navigation){entry.Value.Tag=entry.Key==name?"nav-active":"nav";Appearance.Apply(entry.Value);}
     }
     TableLayoutPanel Grid(int cols,int rows,string role="background"){
         return new TableLayoutPanel(){Dock=DockStyle.Fill,ColumnCount=cols,RowCount=rows,Margin=new Padding(0),Tag=role};
     }
-    Panel Card(){return new Panel(){Dock=DockStyle.Fill,Padding=new Padding(18),Margin=new Padding(0,0,12,12),Tag="surface"};}
+    Panel Card(){return new Panel(){Dock=DockStyle.Fill,Padding=new Padding(18),Margin=new Padding(0,0,12,12),Tag="card"};}
     FlowLayoutPanel Stack(Control owner){var flow=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Margin=new Padding(0),Tag="surface"};owner.Controls.Add(flow);return flow;}
     FlowLayoutPanel Row(){return new FlowLayoutPanel(){Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0),Tag="surface"};}
     Label LabelFor(string text,string role="muted"){return new Label(){Text=text,Tag=role,AutoSize=true,Margin=new Padding(2,3,2,6)};}
@@ -163,7 +168,7 @@ internal class EditorForm:Form {
         Action(controls,"Gespeicherte Charaktere",async()=>{using(var dialog=new SavedPlayersForm(this,BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},300);
     }
     async Task OpenLive(){
-        if(String.IsNullOrWhiteSpace(fields["player"].Text)){MessageBox.Show("Bitte einen Spieler auswählen.",Text);return;}
+        if(String.IsNullOrWhiteSpace(fields["player"].Text)){MessageBox.Show(Localization.T("Bitte einen Spieler auswählen."),Text);return;}
         using(var dialog=new LivePlayerForm(this,fields["player"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);
         await Task.FromResult(0);
     }
@@ -178,7 +183,7 @@ internal class EditorForm:Form {
         var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,315));screen.Controls.Add(grid);
         var browsing=Card();grid.Controls.Add(browsing,0,0);var content=Grid(1,4,"surface");
         content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,48));browsing.Controls.Add(content);
-        var searchRow=Row();searchRow.Controls.Add(LabelFor("Suche"));FieldInline(searchRow,"search","",270).TextChanged+=(s,e)=>{currentPage=0;RenderCatalog();};Action(searchRow,"Neu laden",LoadCatalog,110);content.Controls.Add(searchRow,0,0);
+        var searchRow=Row();searchRow.Controls.Add(LabelFor("Suche"));FieldInline(searchRow,"search","",270).TextChanged+=(s,e)=>{catalogSearchTimer.Stop();catalogSearchTimer.Start();};Action(searchRow,"Neu laden",LoadCatalog,110);content.Controls.Add(searchRow,0,0);
         var filters=Row();mods.Width=174;mods.DropDownStyle=ComboBoxStyle.DropDownList;mods.Items.AddRange(new object[]{"Grundspiel","Alle Mods"});mods.SelectedIndex=0;
         categories.Width=166;categories.DropDownStyle=ComboBoxStyle.DropDownList;categories.Items.Add("Alle Kategorien");categories.SelectedIndex=0;
         mods.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};categories.SelectedIndexChanged+=(s,e)=>{currentPage=0;RenderCatalog();};
@@ -228,17 +233,28 @@ internal class EditorForm:Form {
         var grid=Grid(2,1);grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));screen.Controls.Add(grid);
         var style=Card();grid.Controls.Add(style,0,0);var f=Stack(style);Heading(f,"Erscheinungsbild");Note(f,"Wähle ein Theme, eine Akzentfarbe und die passende Textgröße. Änderungen gelten sofort.",330);
         f.Controls.Add(LabelFor("Theme"));var theme=new ComboBox(){Width=310,DropDownStyle=ComboBoxStyle.DropDownList};theme.Items.AddRange(new object[]{"Graphit","Oliv","Mitternacht","Hell"});theme.SelectedItem=Appearance.Current.Theme;f.Controls.Add(theme);
-        var swatches=new FlowLayoutPanel(){Width=310,Height=91,WrapContents=true,Tag="surface",Margin=new Padding(0,4,0,9)};foreach(string name in new[]{"Graphit","Oliv","Mitternacht","Hell"}){var preview=new Button(){Text=name,Tag="swatch:"+name,Width=146,Height=37,Margin=new Padding(2,2,4,3)};preview.Click+=(sender,e)=>theme.SelectedItem=name;swatches.Controls.Add(preview);}f.Controls.Add(swatches);
+        var swatches=new FlowLayoutPanel(){Width=310,Height=132,WrapContents=true,Tag="surface",Margin=new Padding(0,4,0,9)};foreach(string name in new[]{"Graphit","Black","Oliv","Mitternacht","Hell"}){var preview=new Button(){Text=name,Tag="swatch:"+name,Width=146,Height=37,Margin=new Padding(2,2,4,3)};preview.Click+=(sender,e)=>theme.SelectedItem=name;swatches.Controls.Add(preview);}f.Controls.Add(swatches);
         f.Controls.Add(LabelFor("Schriftgröße"));var fontSize=new NumericUpDown(){Width=310,Minimum=9,Maximum=13,Value=Appearance.Current.FontSize};f.Controls.Add(fontSize);
         f.Controls.Add(LabelFor("Abstände & Item-Icons"));var density=new ComboBox(){Width=310,DropDownStyle=ComboBoxStyle.DropDownList};density.Items.AddRange(new object[]{"Kompakt","Komfortabel","Groß"});density.SelectedItem=Appearance.Current.Density;f.Controls.Add(density);
         Action(f,"Akzentfarbe wählen",async()=>{using(var picker=new ColorDialog(){Color=Appearance.Colors.Accent,FullOpen=true})if(picker.ShowDialog(this)==DialogResult.OK){Appearance.Current.Accent=ColorTranslator.ToHtml(picker.Color);SaveAppearance();ApplyAppearance();}await Task.FromResult(0);},310);
-        Action(f,"Akzentfarbe zurücksetzen",async()=>{Appearance.Current.Accent="";SaveAppearance();ApplyAppearance();await Task.FromResult(0);},310);
+                Action(f,"Hintergrundfarbe wählen",async()=>{using(var picker=new ColorDialog(){Color=Appearance.Colors.Background,FullOpen=true})if(picker.ShowDialog(this)==DialogResult.OK){Appearance.Current.BackgroundColor=ColorTranslator.ToHtml(picker.Color);SaveAppearance();ApplyAppearance();}await Task.FromResult(0);},310);
+        Action(f,"Textfarbe wählen",async()=>{using(var picker=new ColorDialog(){Color=Appearance.Colors.Text,FullOpen=true})if(picker.ShowDialog(this)==DialogResult.OK){Appearance.Current.TextColor=ColorTranslator.ToHtml(picker.Color);SaveAppearance();ApplyAppearance();}await Task.FromResult(0);},310);
+        Action(f,"Eigene Farben zurücksetzen",async()=>{Appearance.Current.Accent=Appearance.Current.BackgroundColor=Appearance.Current.TextColor="";SaveAppearance();ApplyAppearance();await Task.FromResult(0);},310);
         var prefs=Card();grid.Controls.Add(prefs,1,0);var a=Stack(prefs);Heading(a,"Darstellung");
         a.Controls.Add(LabelFor("Startansicht"));var start=new ComboBox(){Width=286,DropDownStyle=ComboBoxStyle.DropDownList};start.Items.AddRange(new object[]{"Übersicht","Item-Katalog","Spieler","Werkzeuge","Konsole","Einstellungen"});start.SelectedItem=start.Items.Contains(Appearance.Current.StartPage)?Appearance.Current.StartPage:"Übersicht";a.Controls.Add(start);
-        var gridMode=new CheckBox(){Text="Item-Katalog als Raster anzeigen",Checked=Appearance.Current.Grid,AutoSize=true,Margin=new Padding(2,15,0,12)};a.Controls.Add(gridMode);
+        a.Controls.Add(LabelFor("Sprache"));var language=new ComboBox(){Width=286,DropDownStyle=ComboBoxStyle.DropDownList};language.Items.AddRange(new object[]{"Deutsch","English"});language.SelectedIndex=Appearance.Current.Language=="en"?1:0;a.Controls.Add(language);var gridMode=new CheckBox(){Text="Item-Katalog als Raster anzeigen",Checked=Appearance.Current.Grid,AutoSize=true,Margin=new Padding(2,15,0,12)};a.Controls.Add(gridMode);
         Heading(a,"Programm");Action(a,"Updates überprüfen",CheckAndInstallUpdate,286,true);Action(a,"Server-JAR installieren",async()=>{using(var dialog=new ServerInstallForm(updates,fields["host"].Text.Trim(),BridgeCommand))dialog.ShowDialog(this);await Task.FromResult(0);},286);
-        Note(a,"Die gewählte Darstellung bleibt bei einem Neustart und bei Updates erhalten.",285);
-        theme.SelectedIndexChanged+=(s,e)=>{Appearance.Current.Theme=theme.SelectedItem.ToString();Appearance.Current.Accent="";SaveAppearance();ApplyAppearance();};
+                Note(a,"Die gewählte Darstellung bleibt bei einem Neustart und bei Updates erhalten.",285);
+        Heading(a,"Version & Updates");
+        var autoEditor=new CheckBox(){Text="Editor automatisch aktualisieren",Checked=Appearance.Current.AutoEditorUpdate,AutoSize=true};a.Controls.Add(autoEditor);
+        var autoGame=new CheckBox(){Text="Spieldateien automatisch prüfen",Checked=Appearance.Current.AutoGameCheck,AutoSize=true};a.Controls.Add(autoGame);
+        localGameStatus.Text="Steam-Spieldateien";localGameStatus.MaximumSize=new Size(286,0);localGameStatus.AutoSize=true;localGameStatus.Tag="muted";a.Controls.Add(localGameStatus);
+        Action(a,"Spielversion prüfen",async()=>await CheckGameFiles(true),286);
+        Action(a,"AMP öffnen",async()=>{string h=fields["host"].Text.Trim();if(!Regex.IsMatch(h,@"^[A-Za-z0-9.:-]+$"))throw new Exception("Ungültiger Host");Process.Start(new ProcessStartInfo("http://"+h+":8080"){UseShellExecute=true});await Task.FromResult(0);},286);
+        language.SelectedIndexChanged+=(sender,e)=>{Appearance.Current.Language=language.SelectedIndex==1?"en":"de";SaveAppearance();ApplyAppearance();if(url!=null&&!scanning){var reload=LoadCatalog();}};
+        autoEditor.CheckedChanged+=(sender,e)=>{Appearance.Current.AutoEditorUpdate=autoEditor.Checked;SaveAppearance();};
+        autoGame.CheckedChanged+=(sender,e)=>{Appearance.Current.AutoGameCheck=autoGame.Checked;SaveAppearance();gameUpdateTimer.Enabled=autoGame.Checked;};
+        theme.SelectedIndexChanged+=(s,e)=>{Appearance.Current.Theme=theme.SelectedItem.ToString();Appearance.Current.Accent=Appearance.Current.BackgroundColor=Appearance.Current.TextColor="";SaveAppearance();ApplyAppearance();};
         fontSize.ValueChanged+=(s,e)=>{Appearance.Current.FontSize=(int)fontSize.Value;SaveAppearance();ApplyAppearance();};
         density.SelectedIndexChanged+=(s,e)=>{Appearance.Current.Density=density.SelectedItem.ToString();SaveAppearance();ApplyAppearance();RenderCatalog();};
         start.SelectedIndexChanged+=(s,e)=>{Appearance.Current.StartPage=start.SelectedItem.ToString();SaveAppearance();};
@@ -249,9 +265,9 @@ internal class EditorForm:Form {
         int size=Appearance.IconSize;
         if(icons.ImageSize.Width!=size){icons.ImageSize=new Size(size,size);}
         catalog.View=Appearance.Current.Grid?View.LargeIcon:View.Details;
-        Appearance.Apply(this);ResizeCatalogColumns();
+        Appearance.Apply(this);pageTitle.Text=Localization.T(activePage);pageDescription.Text=Localization.T(descriptions[activePage]);ResizeCatalogColumns();
     }
-    bool Confirm(string message){return MessageBox.Show(message,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
+    bool Confirm(string message){return MessageBox.Show(Localization.T(message),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
     void Write(string s){if(IsDisposed)return;log.AppendText("["+DateTime.Now.ToString("HH:mm:ss")+"] "+s+Environment.NewLine);}
     async Task CheckAndInstallUpdate(){
         if(working){Write("Bitte laufende Serveranfrage beenden.");return;}
@@ -260,7 +276,7 @@ internal class EditorForm:Form {
             var release=await updates.Latest();
             if(release.Version<=EditorUpdates.VersionFromTag(EditorUpdates.DesktopVersion)){
                 Write("Editor ist aktuell ("+EditorUpdates.DesktopVersion+").");
-                MessageBox.Show("Der Editor ist auf dem neuesten Stand.",Text);return;
+                MessageBox.Show(Localization.T("Der Editor ist auf dem neuesten Stand."),Text);return;
             }
             Write("Lade "+release.Tag+" und prüfe SHA-256 …");
             if(await updates.InstallDesktop(release)){Write("Update geprüft. Programm wird neu gestartet.");Close();}
@@ -269,7 +285,12 @@ internal class EditorForm:Form {
     async Task StartupUpdateCheck(){
         try{
             var latest=await updates.Latest();
-            if(!IsDisposed&&latest.Version>EditorUpdates.VersionFromTag(EditorUpdates.DesktopVersion))Write("Update "+latest.Tag+" verfügbar. Klicke auf Updates überprüfen.");
+                        if(!IsDisposed&&latest.Version>EditorUpdates.VersionFromTag(EditorUpdates.DesktopVersion)){
+                Write("Update "+latest.Tag+" verfügbar.");
+                if(Appearance.Current.AutoEditorUpdate&&!working&&Application.OpenForms.Count==1){
+                    if(await updates.InstallDesktop(latest)){Close();return;}
+                }
+            }
         }catch{}
     }
     async Task Start(){
@@ -280,8 +301,8 @@ internal class EditorForm:Form {
             info.EnvironmentVariables["ZOMBOID_EDITOR_LAUNCHER"]=Assembly.GetExecutingAssembly().Location;child=Process.Start(info);
             string line=await child.StandardOutput.ReadLineAsync();if(line==null||!line.Contains("http://"))throw new Exception("Lokaler Editor konnte nicht gestartet werden.");
             url=line.Substring(line.IndexOf("http://")).Trim();using(var web=new WebClient()){web.Encoding=Encoding.UTF8;string page=await web.DownloadStringTaskAsync(url+"/");token=Regex.Match(page,"const token='([a-f0-9]+)'").Groups[1].Value;}
-            status.Text="Bereit";await Profile("GET");var updateCheck=StartupUpdateCheck();try{await LoadCatalog();}catch(Exception catalogError){Write("Katalog: "+catalogError.Message);}
-        }catch(Exception e){status.Text="Start fehlgeschlagen";Write(e.Message);}
+            status.Text=Localization.T("Bereit");await Profile("GET");var updateCheck=StartupUpdateCheck();try{await LoadCatalog();await CheckGameFiles(false);gameUpdateTimer.Enabled=Appearance.Current.AutoGameCheck;}catch(Exception catalogError){Write("Katalog: "+catalogError.Message);}
+        }catch(Exception e){status.Text=Localization.T("Start fehlgeschlagen");Write(e.Message);}
     }
     void Stop(){try{if(child!=null&&!child.HasExited){child.Kill();child.WaitForExit(2000);}}catch{}try{if(runtime!=null)Directory.Delete(runtime,true);}catch{}foreach(var p in pages.Values)p.Dispose();}
     async Task<Dictionary<string,object>> Request(string endpoint,string method,object data=null){
@@ -295,26 +316,51 @@ internal class EditorForm:Form {
         var reply=await Request("/api","POST",values);
         return Convert.ToString(reply["result"]);
     }
-    async Task Run(string action){if(working)return;working=true;status.Text="RCON-Anfrage läuft …";try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text="RCON antwortet";if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());playerMetric.Text=players.Items.Count.ToString();}}catch(Exception e){status.Text="RCON-Fehler";Write(e.Message);}await Task.Delay(1100);working=false;}
-    async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text="Katalog wird lokal geladen …";var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text});generation++;foreach(var p in pages.Values)p.Dispose();pages.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
+    async Task Run(string action){if(working)return;working=true;status.Text=Localization.T("RCON-Anfrage läuft …");try{var values=Values();values["action"]=action;var r=await Request("/api","POST",values);string result=Convert.ToString(r["result"]);Write(result);status.Text=Localization.T("RCON antwortet");if(action=="players"){players.Items.Clear();foreach(string l in result.Split('\n'))if(l.Trim().StartsWith("-"))players.Items.Add(l.Trim().Substring(1).Trim());playerMetric.Text=players.Items.Count.ToString();}}catch(Exception e){status.Text=Localization.T("RCON-Fehler");Write(e.Message);}await Task.Delay(1100);working=false;}
+    async Task LoadCatalog(){if(scanning)return;scanning=true;try{count.Text=Localization.T("Katalog wird lokal geladen …");var r=await Request("/catalog","POST",new {extra=fields["extra"].Text,version=fields["version"].Text,language=Appearance.Current.Language});generation++;catalogRevision++;foreach(var p in pages.Values)p.Dispose();pages.Clear();pageLru.Clear();items=((System.Collections.IEnumerable)r["items"]).Cast<Dictionary<string,object>>().ToList();BuildItemIndex();string selected=mods.SelectedItem==null?"Grundspiel":mods.SelectedItem.ToString();mods.Items.Clear();mods.Items.Add("Grundspiel");mods.Items.Add("Alle Mods");foreach(string m in items.Select(i=>Convert.ToString(i["mod"])).Distinct().Where(x=>x!="Grundspiel").OrderBy(x=>x))mods.Items.Add(m);mods.SelectedItem=mods.Items.Contains(selected)?selected:"Grundspiel";categories.Items.Clear();categories.Items.Add("Alle Kategorien");foreach(string category in items.Select(i=>V(i,"category")).Distinct().OrderBy(x=>x))categories.Items.Add(category);categories.SelectedIndex=0;catalogMetric.Text=items.Count(i=>V(i,"mod")=="Grundspiel").ToString("N0");modMetric.Text=items.Where(i=>V(i,"mod")!="Grundspiel").Select(i=>V(i,"mod")).Distinct().Count().ToString("N0");currentPage=0;RenderCatalog();Write(items.Count(i=>V(i,"mod")=="Grundspiel")+" Grundspiel-Items und "+items.Count(i=>V(i,"mod")!="Grundspiel")+" Mod-Item-Einträge lokal geladen.");}finally{scanning=false;}}
     internal static string V(Dictionary<string,object> item,string key){return Convert.ToString(item[key]);}
-    internal List<Dictionary<string,object>> CatalogItems(){return items.ToList();}
+    internal List<Dictionary<string,object>> CatalogItems(){return items;}
+    void BuildItemIndex(){itemIndex=items.GroupBy(i=>V(i,"id"),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.ToList(),StringComparer.OrdinalIgnoreCase);}
     internal Dictionary<string,object> FindCatalogItem(string id,string name){
-        var matches=items.Where(i=>V(i,"id").Equals(id,StringComparison.OrdinalIgnoreCase)&&i.ContainsKey("image")&&i["image"]!=null).ToList();
+        if(itemIndex.Count==0&&items.Count>0)BuildItemIndex();List<Dictionary<string,object>> candidates;if(!itemIndex.TryGetValue(id,out candidates))return null;var matches=candidates.Where(i=>i.ContainsKey("image")&&i["image"]!=null).ToList();
         return matches.FirstOrDefault(i=>V(i,"name").Equals(name,StringComparison.OrdinalIgnoreCase))??matches.FirstOrDefault(i=>V(i,"mod")=="Grundspiel")??matches.FirstOrDefault();
+    }
+    async Task CheckGameFiles(bool show){
+        if(gameChecking||url==null)return;gameChecking=true;
+        try{
+            var info=await Request("/gameinfo","GET");
+            string build=Convert.ToString(info["buildId"]),version=Convert.ToString(info["version"]);
+            localGameStatus.Text=(Appearance.Current.Language=="en"?"Local Steam build: ":"Lokaler Steam-Build: ")+(String.IsNullOrEmpty(build)?"—":build)+(String.IsNullOrEmpty(version)?"":" · "+version);
+            if(lastGameBuild!=""&&build!=""&&build!=lastGameBuild){
+                Write(Appearance.Current.Language=="en"?"New local game build detected; refreshing catalog.":"Neuer lokaler Spiel-Build erkannt; Katalog wird aktualisiert.");
+                if(!scanning)await LoadCatalog();
+                var check=StartupUpdateCheck();
+            }
+            if(build!="")lastGameBuild=build;
+            if(show)MessageBox.Show(localGameStatus.Text+"\n"+(Appearance.Current.Language=="en"?"Dedicated server updates are managed by AMP.":"Dedicated-Server-Updates werden in AMP verwaltet."),Text);
+        }catch(Exception e){if(show)MessageBox.Show(e.Message,Text);}
+        finally{gameChecking=false;}
+    }
+    void TouchAtlas(int asset){
+        pageLru.Remove(asset);pageLru.AddLast(asset);
+        long bytes=pages.Values.Sum(x=>(long)x.Width*x.Height*4);
+        while(bytes>48L*1024*1024&&pageLru.Count>1){
+            int remove=pageLru.First.Value;pageLru.RemoveFirst();Bitmap old;
+            if(pages.TryGetValue(remove,out old)){bytes-=(long)old.Width*old.Height*4;pages.Remove(remove);old.Dispose();}
+        }
     }
     internal async Task<Bitmap> CatalogIcon(Dictionary<string,object> item){
         if(item==null||!item.ContainsKey("image")||item["image"]==null||url==null)return null;
-        var img=(Dictionary<string,object>)item["image"];int asset=Convert.ToInt32(img["asset"]);
+        var img=(Dictionary<string,object>)item["image"];int asset=Convert.ToInt32(img["asset"]),revision=catalogRevision;
         try{
             if(!pages.ContainsKey(asset)){
                 using(var web=new WebClient()){
                     byte[] raw=await web.DownloadDataTaskAsync(url+"/asset/"+asset);
-                    if(IsDisposed)return null;
+                    if(IsDisposed||revision!=catalogRevision)return null;
                     if(!pages.ContainsKey(asset)){using(var mem=new MemoryStream(raw))using(var bitmap=new Bitmap(mem))pages[asset]=new Bitmap(bitmap);}
                 }
             }
-            Bitmap atlas=pages[asset];
+            TouchAtlas(asset);Bitmap atlas=pages[asset];
             Rectangle source=img.ContainsKey("w")?new Rectangle(Convert.ToInt32(img["x"]),Convert.ToInt32(img["y"]),Convert.ToInt32(img["w"]),Convert.ToInt32(img["h"])):new Rectangle(0,0,atlas.Width,atlas.Height);
             if(source.Width<=0||source.Height<=0)return null;
             var icon=new Bitmap(40,40);
@@ -328,9 +374,9 @@ internal class EditorForm:Form {
         }catch{return null;}
     }
     async void RenderCatalog(){
-        int ticket=++generation;string q=fields.ContainsKey("search")?fields["search"].Text.ToLowerInvariant():"";string selected=mods.SelectedItem==null?"Alle Mods":mods.SelectedItem.ToString();
+        if(activePage!="Item-Katalog"){generation++;return;}int ticket=++generation;string q=fields.ContainsKey("search")?fields["search"].Text.ToLowerInvariant():"";string selected=mods.SelectedItem==null?"Alle Mods":mods.SelectedItem.ToString();
         string category=categories.SelectedItem==null?"Alle Kategorien":categories.SelectedItem.ToString();var filtered=items.Where(i=>(selected=="Alle Mods"||V(i,"mod")==selected)&&(category=="Alle Kategorien"||V(i,"category")==category)&&(q==""||(V(i,"name")+" "+V(i,"id")+" "+V(i,"category")+" "+V(i,"mod")).ToLowerInvariant().Contains(q))).ToList();
-        int max=Math.Max(0,(filtered.Count-1)/40);currentPage=Math.Max(0,Math.Min(max,currentPage));count.Text=filtered.Count+" Items  |  Seite "+(currentPage+1)+"/"+(max+1);prev.Enabled=currentPage>0;next.Enabled=currentPage<max;
+        int max=Math.Max(0,(filtered.Count-1)/40);currentPage=Math.Max(0,Math.Min(max,currentPage));count.Text=filtered.Count+" "+Localization.T("Items")+"  |  "+Localization.T("Seite")+" "+(currentPage+1)+"/"+(max+1);prev.Enabled=currentPage>0;next.Enabled=currentPage<max;
         catalog.BeginUpdate();catalog.Items.Clear();icons.Images.Clear();var page=filtered.Skip(currentPage*40).Take(40).ToList();foreach(var i in page){var row=new ListViewItem(V(i,"name"));row.Tag=i;row.SubItems.Add(V(i,"mod"));row.SubItems.Add(V(i,"category"));row.SubItems.Add(V(i,"id"));catalog.Items.Add(row);}catalog.EndUpdate();
         for(int n=0;n<page.Count;n++){
             if(ticket!=generation||IsDisposed)return;
@@ -392,7 +438,7 @@ internal sealed class LivePlayerForm : Form {
         };
         list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedItems.Count==0)return;var row=list.SelectedItems[0];if(kind.SelectedIndex==0&&row.SubItems.Count>2)value.Text=row.SubItems[2].Text;if(kind.SelectedIndex==1&&row.SubItems.Count>2)value.Text=row.SubItems[2].Text;};
         apply.Click+=async(s,e)=>{if(list.SelectedItems.Count==0||busy||kind.SelectedIndex==2)return;string key=kind.SelectedIndex==0?Convert.ToString(list.SelectedItems[0].Tag):list.SelectedItems[0].Text;string action=new[]{"condition","level","trait","healPart"}[kind.SelectedIndex];if(action=="healPart"&&key=="total")return;await Change(action,key,value.Text.Trim());};
-        remove.Click+=async(s,e)=>{if(kind.SelectedIndex==0&&list.SelectedItems.Count>0&&MessageBox.Show("Ausgewähltes Item entfernen?",Text,MessageBoxButtons.YesNo)==DialogResult.Yes)await Change("remove",Convert.ToString(list.SelectedItems[0].Tag),"");};
+        remove.Click+=async(s,e)=>{if(kind.SelectedIndex==0&&list.SelectedItems.Count>0&&MessageBox.Show(Localization.T("Ausgewähltes Item entfernen?"),Text,MessageBoxButtons.YesNo)==DialogResult.Yes)await Change("remove",Convert.ToString(list.SelectedItems[0].Tag),"");};
                 add.Click+=async(s,e)=>{
             if(busy||kind.SelectedIndex!=0)return;
             using(var picker=new CatalogPickerForm(editor)){
@@ -402,23 +448,23 @@ internal sealed class LivePlayerForm : Form {
         };
         bulk.Click+=async(s,e)=>{
             if(busy)return;
-            if(kind.SelectedIndex==1&&MessageBox.Show("Alle Fähigkeiten einschließlich modifizierter Skills auf Level 10 setzen?",Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes)
+            if(kind.SelectedIndex==1&&MessageBox.Show(Localization.T("Alle Fähigkeiten einschließlich modifizierter Skills auf Level 10 setzen?"),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes)
                 await Change("maxSkills","","");
             else if(kind.SelectedIndex==2){
                 bool positiveOnly=removeNegatives.Checked;
                 string confirmation=positiveOnly?"Alle positiven Traits aktivieren und negative Traits entfernen? Neutrale Traits bleiben unverändert.":"Alle Traits aktivieren? Auch negative und sich gegenseitig ausschließende Eigenschaften werden aktiviert.";
-                if(MessageBox.Show(confirmation,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)
+                if(MessageBox.Show(Localization.T(confirmation),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)
                     await Change(positiveOnly?"allTraitsPositive":"allTraits","","true");
             }
         };
-        heal.Click+=async(s,e)=>{if(kind.SelectedIndex==3&&MessageBox.Show("Spieler vollständig heilen?",Text,MessageBoxButtons.YesNo)==DialogResult.Yes)await Change("heal","","");};
+        heal.Click+=async(s,e)=>{if(kind.SelectedIndex==3&&MessageBox.Show(Localization.T("Spieler vollständig heilen?"),Text,MessageBoxButtons.YesNo)==DialogResult.Yes)await Change("heal","","");};
         SetupColumns();Appearance.Apply(this);Shown+=async(s,e)=>await RefreshData();FormClosed+=(s,e)=>{iconGeneration++;inventoryIcons.Dispose();};
     }
     void SetupColumns(){
         list.Columns.Clear();list.SmallImageList=kind.SelectedIndex==0?inventoryIcons:null;populatingTraits=true;try{list.CheckBoxes=kind.SelectedIndex==2;}finally{populatingTraits=false;}string[][] cols={new[]{"Item","Typ","Zustand","Maximum","Ausgerüstet","ID"},new[]{"ID","Skill","Level","XP"},new[]{"Trait","Trait-Kosten","ID"},new[]{"ID","Körperteil","Gesundheit","Blutung / Infektion (gesamt)","Biss","Kratzer","Wundinfektion"}};
         foreach(string c in cols[kind.SelectedIndex])list.Columns.Add(c,c=="ID"?110:c=="Typ"?190:c=="Item"||c=="Trait"||c=="Skill"||c=="Körperteil"?180:105);
-        value.Enabled=kind.SelectedIndex!=3;value.Visible=valueLabel.Visible=apply.Visible=kind.SelectedIndex!=2;remove.Visible=add.Visible=kind.SelectedIndex==0;heal.Visible=kind.SelectedIndex==3;bulk.Visible=kind.SelectedIndex==1||kind.SelectedIndex==2;removeNegatives.Visible=kind.SelectedIndex==2;bulk.Text=kind.SelectedIndex==1?"Alle Skills auf MAX":"Alle Traits auf true";
-        apply.Text=new[]{"Zustand setzen","Level setzen","Trait true/false","Körperteil heilen"}[kind.SelectedIndex];previous.Visible=next.Visible=pageLabel.Visible=kind.SelectedIndex==0;
+        value.Enabled=kind.SelectedIndex!=3;value.Visible=valueLabel.Visible=apply.Visible=kind.SelectedIndex!=2;remove.Visible=add.Visible=kind.SelectedIndex==0;heal.Visible=kind.SelectedIndex==3;bulk.Visible=kind.SelectedIndex==1||kind.SelectedIndex==2;removeNegatives.Visible=kind.SelectedIndex==2;bulk.Text=Localization.T(kind.SelectedIndex==1?"Alle Skills auf MAX":"Alle Traits auf true");
+        apply.Text=Localization.T(new[]{"Zustand setzen","Level setzen","Trait true/false","Körperteil heilen"}[kind.SelectedIndex]);previous.Visible=next.Visible=pageLabel.Visible=kind.SelectedIndex==0;
     }
     string Encode(string data){return data.Length==0?"-":Convert.ToBase64String(Encoding.UTF8.GetBytes(data)).TrimEnd('=').Replace('+','-').Replace('/','_');}
     async Task<string[]> Send(string action,string key,string v){
@@ -437,7 +483,7 @@ internal sealed class LivePlayerForm : Form {
         busy=true;kind.Enabled=false;
         int ticket=++iconGeneration;
         try{
-            message.Text="Lade Spielerdaten …";
+            message.Text=Localization.T("Lade Spielerdaten …");
             int category=kind.SelectedIndex;
             string action=new[]{"inventory","skills","traits","health"}[category];
             var lines=await Send(action,"",offset.ToString());
@@ -453,8 +499,8 @@ internal sealed class LivePlayerForm : Form {
                 }else if(category==2&&cells.Length>=3){var row=new ListViewItem(new[]{cells[1],cells.Length>3?cells[3]:"",cells[0]});row.Tag=cells[0];row.Checked=String.Equals(cells[2],"true",StringComparison.OrdinalIgnoreCase);list.Items.Add(row);}else if(category!=0&&category!=2)list.Items.Add(new ListViewItem(cells));
             }
             populatingTraits=false;list.EndUpdate();
-            pageLabel.Text="Seite "+(offset/100+1);next.Enabled=lines.Length>=100;previous.Enabled=offset>0;
-            message.Text=list.Items.Count+" Einträge geladen.";
+            pageLabel.Text=Localization.T("Seite")+" "+(offset/100+1);next.Enabled=lines.Length>=100;previous.Enabled=offset>0;
+            message.Text=list.Items.Count+" "+Localization.T("Einträge geladen.");
             if(category==0){
                 for(int i=0;i<renderItems.Count;i++){
                     if(IsDisposed||ticket!=iconGeneration)return;
@@ -467,7 +513,7 @@ internal sealed class LivePlayerForm : Form {
         }catch(Exception e){if(!IsDisposed)message.Text=e.Message;}
         finally{populatingTraits=false;if(!IsDisposed)kind.Enabled=true;busy=false;}
     }
-    async Task Change(string action,string key,string v){if(busy)return;busy=true;kind.Enabled=false;try{message.Text="Änderung wird übertragen …";await Send(action,key,v);message.Text="Änderung bestätigt. Aktualisiere …";await Task.Delay(1100);}catch(Exception e){message.Text=e.Message;kind.Enabled=true;busy=false;return;}kind.Enabled=true;busy=false;await RefreshData();}
+    async Task Change(string action,string key,string v){if(busy)return;busy=true;kind.Enabled=false;try{message.Text=Localization.T("Änderung wird übertragen …");await Send(action,key,v);message.Text=Localization.T("Änderung bestätigt. Aktualisiere …");await Task.Delay(1100);}catch(Exception e){message.Text=e.Message;kind.Enabled=true;busy=false;return;}kind.Enabled=true;busy=false;await RefreshData();}
 }
 
 
@@ -485,7 +531,7 @@ internal sealed class SavedPlayersForm : Form {
         top.Controls.Add(reload);top.Controls.Add(prev);top.Controls.Add(next);top.Controls.Add(page);
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.BackColor=Color.FromArgb(28,36,30);list.ForeColor=Color.WhiteSmoke;list.HideSelection=false;
         foreach(var c in new[]{"ID","Benutzername","Charakter","Slot","Status"})list.Columns.Add(c,c=="ID"||c=="Slot"?65:c=="Status"?115:250);
-        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=75,Padding=new Padding(8)};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text="Online-Spieler über die normale Spielerliste bearbeiten.";bottom.Controls.Add(message);
+        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=75,Padding=new Padding(8)};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
         reload.Click+=async(s,e)=>await LoadSaved();prev.Click+=async(s,e)=>{if(!busy){offset=Math.Max(0,offset-100);await LoadSaved();}};next.Click+=async(s,e)=>{if(!busy){offset+=100;await LoadSaved();}};
         open.Click+=(s,e)=>OpenSelected();list.DoubleClick+=(s,e)=>OpenSelected();
@@ -494,11 +540,11 @@ internal sealed class SavedPlayersForm : Form {
     }
     void OpenSelected(){
         if(busy||list.SelectedItems.Count==0)return;
-        var selected=list.SelectedItems[0];if(selected.SubItems[4].Text!="Offline"){message.Text="Nur lebende Offline-Charaktere können hier bearbeitet werden.";return;}
+        var selected=list.SelectedItems[0];if(selected.SubItems[4].Text!="Offline"){message.Text=Localization.T("Nur lebende Offline-Charaktere können hier bearbeitet werden.");return;}
         using(var dialog=new LivePlayerForm(editor,"@"+selected.Text,bridge,selected.SubItems[1].Text+" / "+selected.SubItems[2].Text))dialog.ShowDialog(this);
     }
     async Task LoadSaved(){
-        if(busy)return;busy=true;reload.Enabled=false;open.Enabled=false;message.Text="Charakterliste wird gelesen …";
+        if(busy)return;busy=true;reload.Enabled=false;open.Enabled=false;message.Text=Localization.T("Charakterliste wird gelesen …");
         try{
             string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes(offset.ToString())).TrimEnd('=').Replace('+','-').Replace('/','_');
             string result=await bridge("zle1 roster c2VydmVy - "+encoded);
@@ -509,7 +555,7 @@ internal sealed class SavedPlayersForm : Form {
             foreach(string line in decoded.Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)){
                 string[] cells=line.Split('\t');if(cells.Length==5)list.Items.Add(new ListViewItem(cells));
             }
-            page.Text="Seite "+(offset/100+1);next.Enabled=list.Items.Count==100;prev.Enabled=offset>0;message.Text=list.Items.Count+" gespeicherte Charaktere. Wähle einen Offline-Charakter.";
+            page.Text=Localization.T("Seite")+" "+(offset/100+1);next.Enabled=list.Items.Count==100;prev.Enabled=offset>0;message.Text=list.Items.Count+" "+Localization.T("gespeicherte Charaktere. Wähle einen Offline-Charakter.");
         }catch(Exception e){message.Text=e.Message;}
         await Task.Delay(1050);busy=false;reload.Enabled=true;
     }
@@ -526,7 +572,7 @@ internal sealed class CatalogPickerForm : Form {
     readonly ComboBox mods=new ComboBox(),categories=new ComboBox();
     readonly Label count=new Label();
     readonly Button prev=new Button(),next=new Button(),add=new Button();
-    int page,generation;
+    int page,generation;readonly System.Windows.Forms.Timer queryTimer=new System.Windows.Forms.Timer(){Interval=220};
     public string SelectedItemId{get;private set;}
     public CatalogPickerForm(EditorForm editor){
         owner=editor;Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
@@ -547,7 +593,7 @@ internal sealed class CatalogPickerForm : Form {
         var cancel=new Button(){Text="Abbrechen",Width=110,Height=28,DialogResult=DialogResult.Cancel};bottom.Controls.Add(cancel);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
         AcceptButton=add;CancelButton=cancel;
-        search.TextChanged+=(s,e)=>{page=0;Render();};
+        queryTimer.Tick+=(s,e)=>{queryTimer.Stop();page=0;Render();};search.TextChanged+=(s,e)=>{queryTimer.Stop();queryTimer.Start();};
         mods.SelectedIndexChanged+=(s,e)=>{page=0;Render();};
         prev.Click+=(s,e)=>{page--;Render();};next.Click+=(s,e)=>{page++;Render();};
         list.SelectedIndexChanged+=(s,e)=>{if(list.SelectedItems.Count>0)itemId.Text=Convert.ToString(list.SelectedItems[0].Tag);};
@@ -555,11 +601,11 @@ internal sealed class CatalogPickerForm : Form {
         itemId.TextChanged+=(s,e)=>add.Enabled=!String.IsNullOrWhiteSpace(itemId.Text);
         add.Enabled=false;
         Appearance.Apply(this);Shown+=(s,e)=>{Render();search.Focus();};
-        FormClosed+=(s,e)=>{generation++;images.Dispose();};
+        FormClosed+=(s,e)=>{queryTimer.Stop();queryTimer.Dispose();generation++;images.Dispose();};
     }
     void SelectItem(){
         string value=itemId.Text.Trim();
-        if(!Regex.IsMatch(value,@"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")){MessageBox.Show("Bitte eine gültige Item-ID auswählen.",Text);return;}
+        if(!Regex.IsMatch(value,@"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")){MessageBox.Show(Localization.T("Bitte eine gültige Item-ID auswählen."),Text);return;}
         SelectedItemId=value;DialogResult=DialogResult.OK;Close();
     }
     async void Render(){
@@ -569,8 +615,8 @@ internal sealed class CatalogPickerForm : Form {
         const int pageSize=48;
         int max=Math.Max(0,(filtered.Count-1)/pageSize);page=Math.Max(0,Math.Min(page,max));
         var entries=filtered.Skip(page*pageSize).Take(pageSize).ToList();
-        count.Text=filtered.Count+" Items | Seite "+(page+1)+"/"+(max+1);
-        if(owner.CatalogItems().Count==0)count.Text="Katalog noch nicht geladen. Item-ID kann manuell eingegeben werden.";
+        count.Text=filtered.Count+" "+Localization.T("Items")+" | "+Localization.T("Seite")+" "+(page+1)+"/"+(max+1);
+        if(owner.CatalogItems().Count==0)count.Text=Localization.T("Katalog noch nicht geladen. Item-ID kann manuell eingegeben werden.");
         prev.Enabled=page>0;next.Enabled=page<max;
         list.BeginUpdate();list.Items.Clear();images.Images.Clear();itemId.Clear();
         foreach(var entry in entries){
@@ -587,6 +633,8 @@ internal sealed class CatalogPickerForm : Form {
         }
     }
 }
+
+
 
 
 

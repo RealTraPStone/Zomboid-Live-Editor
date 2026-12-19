@@ -47,22 +47,22 @@ function parseItems(source, translations, mod) {
   return items;
 }
 function sourceClean(s){return s.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/[^\r\n]*/g,'')}
-function translations(media) {
+function translations(media,language) {
  const result={};
- for(const lang of ['EN','DE']){
+ for(const lang of language==='en'?['EN']:['EN','DE']){
    const base=path.join(media,'lua','shared','Translate',lang);
    try{Object.assign(result,JSON.parse(read(path.join(base,'ItemName.json'))))}catch{}
    for(const m of read(path.join(base,'ItemName_'+lang+'.txt')).matchAll(/\b(?:ItemName_)?([\w.-]+)\s*=\s*"([^"]*)"/g))result[m[1]]=m[2];
  }
  return result;
 }
-function scan(extra,version='42.99') {
+function scan(extra,version='42.99',language='de') {
  const {game,roots}=discover(extra);
  const items=new Map(), icons=new Map(), assets=[], mods=[], seen=new Set(), errors=[];
  const versionParts=v=>v.split('.').map(Number);
  function compare(a,b){const x=versionParts(a),y=versionParts(b);for(let n=0;n<Math.max(x.length,y.length);n++){const diff=(x[n]||0)-(y[n]||0);if(diff)return diff}return 0}
  function addMedia(media,mod,iconMap) {
-   const translated=translations(media);
+   const translated=translations(media,language);
    for(const file of files(path.join(media,'scripts'),'.txt')){
       const raw=read(file);
       if(!/\bitem\s+[\w-]+\s*\{/.test(raw))continue;
@@ -122,8 +122,17 @@ function scan(extra,version='42.99') {
  }).sort((a,b)=>a.name.localeCompare(b.name,'de'));
  return {items:result,assets,mods:[...new Set(mods)],game,errors};
 }
-if(parentPort)parentPort.postMessage(scan(workerData.extra,workerData.version));
-module.exports={scan,parseItems};
+function gameInfo() {
+ const {game}=discover();
+ if(!game)return {buildId:'',version:''};
+ const manifest=read(path.join(path.dirname(path.dirname(game)),'appmanifest_108600.acf'));
+ const buildId=/"buildid"\s+"([^"]+)"/i.exec(manifest)?.[1]||'';
+ const version=read(path.join(os.homedir(),'Zomboid','version.txt')).split(/\r?\n/)[0]?.split(' ')[0]||'';
+ return {buildId,version,game};
+}
+if(parentPort)parentPort.postMessage(scan(workerData.extra,workerData.version,workerData.language));
+module.exports={scan,parseItems,gameInfo};
+
 
 
 

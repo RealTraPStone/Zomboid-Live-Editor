@@ -143,6 +143,9 @@ const server = http.createServer(async (req,res) => {
     const stream=fs.createReadStream(asset.file,options);
     stream.on('error',()=>res.destroy());stream.pipe(res);return;
   }
+  if(req.method==='GET' && req.url==='/gameinfo' && req.headers['x-editor-token']===token){
+    try{return send(200,require('./catalog').gameInfo());}catch(e){return send(400,{error:e.message});}
+  }
   if(req.method==='POST' && req.url==='/catalog' && req.headers['x-editor-token']===token){
     if(catalogBusy)return send(429,{error:'Katalog wird bereits geladen.'});
     catalogBusy=true;
@@ -182,6 +185,7 @@ if (require.main === module) server.listen(0,'127.0.0.1',() => {
   if (!process.argv.includes('--no-browser')) require('node:child_process').spawn('cmd.exe',['/c','start','',url],{windowsHide:true,stdio:'ignore'}).unref();
 });
 module.exports = {execute,packet,build};
+
 
 
 
