@@ -16,7 +16,7 @@ public final class Bridge {
     private static final Set<Object> capturedPlayers=Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<Path> capturedDeaths=new LinkedHashSet<>();
     private static final int DEATH_MAGIC=0x5a4c4432, MAX_CHARACTER=1048576;
-    private static final double REVIVE_RADIUS_SQUARED=100.0*100.0;
+    private static final int DEFAULT_REVIVE_RADIUS=100,MAX_REVIVE_RADIUS=300;
     private static final long CLEAR_INTERVAL=250_000_000L, WAIT_INTERVAL=1_000_000_000L, LOGIN_CLEAR_TIME=10_000_000_000L, MAX_CLEAR_TIME=40_000_000_000L;
     private static final int CLEAR_BATCH=100;
     private static final Map<Integer,RevivalZone> revivalZones=new ConcurrentHashMap<>();
@@ -62,7 +62,7 @@ public final class Bridge {
         try{
             if(command.length()>1200)return response(false,"Request too long");
             String[] parts=command.split(" ",-1);
-            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.18");
+            if(parts.length==2&&parts[1].equals("ping"))return response(true,"Zomboid Live Editor server bridge v0.20");
             if(parts.length!=5)return response(false,"Invalid request");
             long now=System.nanoTime(),previous=last.get();if((previous!=0&&now-previous<750_000_000L)||!last.compareAndSet(previous,now))return response(false,"Wait one second");
             String name=decode(parts[2]),key=decode(parts[3]),value=decode(parts[4]);
@@ -90,6 +90,52 @@ public final class Bridge {
             String message=cause.getMessage();
             System.err.println("[ZLE] "+cause.getClass().getSimpleName()+": "+message);
             return response(false,message==null?cause.getClass().getSimpleName():message);
+        }
+    }
+    public static String dispatchChat(String command,Object connection){
+        String line=command==null?"":command.trim();
+        if(line.startsWith("/"))line=line.substring(1);
+        String[] parts=line.split("\\s+",-1);
+        if(!parts[0].equalsIgnoreCase("revive")){
+            try{
+                Method original=Class.forName(SERVER).getDeclaredMethod("zleOriginalServerCommand",String.class,Class.forName("zombie.core.raknet.UdpConnection"));
+                original.setAccessible(true);
+                return (String)original.invoke(null,command,connection);
+            }catch(ReflectiveOperationException e){return "Server command failed: "+e.getClass().getSimpleName();}
+        }
+        try{
+            if(connection!=null){
+                Object role=call(connection,"getRole"),admin=stat("zombie.characters.Roles","getDefaultForAdmin");
+                if(role==null||admin==null||role!=admin)return "Admin permission required.";
+            }
+            if(line.length()>200||parts.length<2||parts.length>3||parts[1].length()>100)
+                return "Usage: /revive <username|@characterID> [radius 0-300]";
+            int radius=parts.length==3?bounded(parts[2],0,MAX_REVIVE_RADIUS):DEFAULT_REVIVE_RADIUS;
+            long now=System.nanoTime(),previous=last.get();
+            if((previous!=0&&now-previous<750_000_000L)||!last.compareAndSet(previous,now))return "Wait one second.";
+            Object db=database();
+            String result;
+            synchronized(db){
+                int id;
+                if(parts[1].startsWith("@"))id=Integer.parseInt(parts[1].substring(1));
+                else{
+                    try(PreparedStatement p=connection(db).prepareStatement("SELECT id FROM networkPlayers WHERE world=? AND username=? COLLATE NOCASE AND isDead=1 ORDER BY id LIMIT 2")){
+                        p.setString(1,world());p.setString(2,parts[1]);
+                        try(ResultSet r=p.executeQuery()){
+                            if(!r.next())return "No dead character found for this username.";
+                            id=r.getInt(1);
+                            if(r.next())return "Multiple dead characters found. Use /revive @<characterID> [radius].";
+                        }
+                    }
+                }
+                result=offlineExecute(id,"reviveWithInventoryConfigured","",Integer.toString(radius));
+            }
+            System.out.println("[ZLE] Admin revival by "+(connection==null?"server console":text(call(connection,"getUserName")))+": "+text(parts[1])+"; "+result);
+            return result;
+        }catch(Exception e){
+            Throwable cause=e instanceof InvocationTargetException&&e.getCause()!=null?e.getCause():e;
+            String message=cause.getMessage();
+            return "Revival failed: "+(message==null?cause.getClass().getSimpleName():message);
         }
     }
     private static void collect(Object inventory,List<Object> items,int depth)throws Exception{
@@ -326,13 +372,13 @@ public final class Bridge {
         Files.write(file,original,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);
     }
     private static final class RevivalZone {
-        final int id,slot;final String world,user,split;final double x,y,z;
+        final int id,slot,radius;final String world,user,split;final double x,y,z;
         long firstClear,connectedAt,finishAt;int removed;boolean initialDone,finished;
-        RevivalZone(int id,String world,String user,String split,int slot,double x,double y,double z){
-            this.id=id;this.world=world;this.user=user;this.split=split;this.slot=slot;this.x=x;this.y=y;this.z=z;
+        RevivalZone(int id,String world,String user,String split,int slot,double x,double y,double z,int radius){
+            this.id=id;this.world=world;this.user=user;this.split=split;this.slot=slot;this.x=x;this.y=y;this.z=z;this.radius=radius;
         }
         double distanceSquared(double a,double b){double dx=a-x,dy=b-y;return dx*dx+dy*dy;}
-        boolean contains(double a,double b){return distanceSquared(a,b)<=REVIVE_RADIUS_SQUARED;}
+        boolean contains(double a,double b){return distanceSquared(a,b)<=(double)radius*radius;}
     }
     private static final class NearbyZombie {
         final Object zombie;final double x,y,distance;
@@ -343,19 +389,31 @@ public final class Bridge {
     }
     private static void persistRevivalZone(Connection c,RevivalZone zone)throws SQLException{
         try(Statement st=c.createStatement()){
-            st.executeUpdate("CREATE TABLE IF NOT EXISTS zleReviveZones (world TEXT NOT NULL, id INTEGER NOT NULL, username TEXT NOT NULL, splitUsername TEXT NOT NULL, playerIndex INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, PRIMARY KEY(world,id))");
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS zleReviveZones (world TEXT NOT NULL, id INTEGER NOT NULL, username TEXT NOT NULL, splitUsername TEXT NOT NULL, playerIndex INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, radius INTEGER NOT NULL DEFAULT 100, PRIMARY KEY(world,id))");
+            if(!hasRevivalRadius(c))st.executeUpdate("ALTER TABLE zleReviveZones ADD COLUMN radius INTEGER NOT NULL DEFAULT 100");
         }
-        try(PreparedStatement p=c.prepareStatement("INSERT OR REPLACE INTO zleReviveZones(world,id,username,splitUsername,playerIndex,x,y,z) VALUES(?,?,?,?,?,?,?,?)")){
-            p.setString(1,zone.world);p.setInt(2,zone.id);p.setString(3,zone.user);p.setString(4,zone.split);p.setInt(5,zone.slot);p.setDouble(6,zone.x);p.setDouble(7,zone.y);p.setDouble(8,zone.z);p.executeUpdate();
+        try(PreparedStatement p=c.prepareStatement("INSERT OR REPLACE INTO zleReviveZones(world,id,username,splitUsername,playerIndex,x,y,z,radius) VALUES(?,?,?,?,?,?,?,?,?)")){
+            p.setString(1,zone.world);p.setInt(2,zone.id);p.setString(3,zone.user);p.setString(4,zone.split);p.setInt(5,zone.slot);p.setDouble(6,zone.x);p.setDouble(7,zone.y);p.setDouble(8,zone.z);p.setInt(9,zone.radius);p.executeUpdate();
         }
+    }
+    private static boolean hasRevivalTable(Connection c)throws SQLException{
+        try(PreparedStatement p=c.prepareStatement("SELECT 1 FROM sqlite_master WHERE type='table' AND name='zleReviveZones'")){try(ResultSet r=p.executeQuery()){return r.next();}}
+    }
+    private static boolean hasRevivalRadius(Connection c)throws SQLException{
+        try(Statement st=c.createStatement();ResultSet r=st.executeQuery("PRAGMA table_info(zleReviveZones)")){while(r.next())if("radius".equalsIgnoreCase(r.getString("name")))return true;return false;}
+    }
+    private static void cancelRevivalZone(Connection c,String world,int id)throws SQLException{
+        if(!hasRevivalTable(c))return;
+        try(PreparedStatement p=c.prepareStatement("DELETE FROM zleReviveZones WHERE world=? AND id=?")){p.setString(1,world);p.setInt(2,id);p.executeUpdate();}
     }
     private static void loadRevivalZones()throws Exception{
         Object db=database();synchronized(db){
             Connection c=connection(db);
-            try(PreparedStatement exists=c.prepareStatement("SELECT 1 FROM sqlite_master WHERE type='table' AND name='zleReviveZones'")){try(ResultSet r=exists.executeQuery()){if(!r.next()){revivalZonesLoaded=true;return;}}}
-            try(PreparedStatement p=c.prepareStatement("SELECT z.id,z.world,z.username,z.splitUsername,z.playerIndex,z.x,z.y,z.z FROM zleReviveZones z JOIN networkPlayers n ON n.id=z.id AND n.world=z.world AND n.username=z.username AND n.playerIndex=z.playerIndex WHERE z.world=? AND COALESCE(n.isDead,0)=0")){
+            if(!hasRevivalTable(c)){revivalZonesLoaded=true;return;}
+            String radiusColumn=hasRevivalRadius(c)?"z.radius":"100";
+            try(PreparedStatement p=c.prepareStatement("SELECT z.id,z.world,z.username,z.splitUsername,z.playerIndex,z.x,z.y,z.z,"+radiusColumn+" FROM zleReviveZones z JOIN networkPlayers n ON n.id=z.id AND n.world=z.world AND n.username=z.username AND n.playerIndex=z.playerIndex WHERE z.world=? AND COALESCE(n.isDead,0)=0")){
                 p.setString(1,world());try(ResultSet r=p.executeQuery()){
-                    while(r.next()){RevivalZone zone=new RevivalZone(r.getInt(1),r.getString(2),r.getString(3),r.getString(4),r.getInt(5),r.getDouble(6),r.getDouble(7),r.getDouble(8));revivalZones.putIfAbsent(zone.id,zone);}
+                    while(r.next()){int radius=r.getInt(9);if(radius<1||radius>MAX_REVIVE_RADIUS)continue;RevivalZone zone=new RevivalZone(r.getInt(1),r.getString(2),r.getString(3),r.getString(4),r.getInt(5),r.getDouble(6),r.getDouble(7),r.getDouble(8),radius);revivalZones.putIfAbsent(zone.id,zone);}
                 }
             }
             revivalZonesLoaded=true;
@@ -371,7 +429,7 @@ public final class Bridge {
             }catch(Exception e){try{c.rollback(savepoint);}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
             revivalZones.remove(zone.id,zone);
         }
-        System.out.println("[ZLE] Revival zombie clearance completed: "+zone.removed+" zombies in 100 tiles.");
+        System.out.println("[ZLE] Revival zombie clearance completed: "+zone.removed+" zombies in "+zone.radius+" tiles.");
     }
     private static Object matchingPlayer(RevivalZone zone,List<?> players)throws Exception{
         for(Object player:players){
@@ -388,8 +446,8 @@ public final class Bridge {
         for(Object zombie:zombies){
             if(!zombieType.isInstance(zombie))continue;
             double x=((Number)getX.invoke(zombie)).doubleValue(),y=((Number)getY.invoke(zombie)).doubleValue();
-            double distance=Double.POSITIVE_INFINITY;for(RevivalZone zone:active)distance=Math.min(distance,zone.distanceSquared(x,y));
-            if(distance<=REVIVE_RADIUS_SQUARED&&!Boolean.TRUE.equals(isDead.invoke(zombie)))candidates.add(new NearbyZombie(zombie,x,y,distance));
+            double distance=Double.POSITIVE_INFINITY;for(RevivalZone zone:active)if(zone.contains(x,y))distance=Math.min(distance,zone.distanceSquared(x,y));
+            if(Double.isFinite(distance)&&!Boolean.TRUE.equals(isDead.invoke(zombie)))candidates.add(new NearbyZombie(zombie,x,y,distance));
         }
         candidates.sort(Comparator.comparingDouble(candidate->candidate.distance));
         for(int i=0;i<Math.min(CLEAR_BATCH,candidates.size());i++){
@@ -415,7 +473,7 @@ public final class Bridge {
             for(RevivalZone zone:revivalZones.values()){
                 if(zone.finished){completeRevivalZone(zone);continue;}
                 if(zone.firstClear==0)zone.firstClear=now;
-                if(zone.connectedAt==0){Object player=matchingPlayer(zone,players);if(player!=null){zone.connectedAt=now;if(!zone.contains(coordinate(player,"getX"),coordinate(player,"getY")))zone.finishAt=now;}}
+                if(zone.connectedAt==0){Object player=matchingPlayer(zone,players);if(player!=null){zone.connectedAt=now;double tolerance=Math.max(DEFAULT_REVIVE_RADIUS,zone.radius);if(zone.distanceSquared(coordinate(player,"getX"),coordinate(player,"getY"))>tolerance*tolerance)zone.finishAt=now;}}
                 if(zone.connectedAt!=0&&zone.finishAt==0){
                     Object square=call(cell,"getGridSquare",(int)Math.floor(zone.x),(int)Math.floor(zone.y),(int)Math.floor(zone.z));
                     if(square!=null)zone.finishAt=now+LOGIN_CLEAR_TIME;else if(now-zone.connectedAt>=30*WAIT_INTERVAL)zone.finishAt=now;
@@ -434,8 +492,10 @@ public final class Bridge {
     }
     private static String offlineExecute(int id,String action,String key,String value)throws Exception{
         if(id<=0)throw new IllegalArgumentException("Invalid character ID");
-        boolean requireInventory=action.equals("reviveWithInventory");
-        boolean revive=action.equals("revive")||requireInventory;
+        boolean configured=action.equals("reviveConfigured")||action.equals("reviveWithInventoryConfigured");
+        boolean requireInventory=action.equals("reviveWithInventory")||action.equals("reviveWithInventoryConfigured");
+        boolean revive=action.equals("revive")||requireInventory||configured;
+        int radius=revive?(configured?bounded(value,0,MAX_REVIVE_RADIUS):DEFAULT_REVIVE_RADIUS):0;
         boolean read=Set.of("inventory","skills","traits","health").contains(action);
         if(!read&&!revive&&!Set.of("add","addMany","remove","condition","level","trait","heal","healPart","maxSkills","allTraits","allTraitsPositive").contains(action))throw new IllegalArgumentException("Unknown operation");
         Object db=database();
@@ -473,7 +533,7 @@ public final class Bridge {
             // Revalidate the serialized data with the game's own loader before any database write.
             Object verified=loadDetached(updated,version,slot,false);
             if(restored>=0&&allInventoryItems(verified).size()!=restored)throw new IOException("Restored inventory failed save validation");
-            RevivalZone zone=revive?new RevivalZone(id,currentWorld,user,split,slot,coordinate(verified,"getX"),coordinate(verified,"getY"),coordinate(verified,"getZ")):null;
+            RevivalZone zone=radius>0?new RevivalZone(id,currentWorld,user,split,slot,coordinate(verified,"getX"),coordinate(verified,"getY"),coordinate(verified,"getZ"),radius):null;
             if(online(user,split))throw new IllegalStateException("Character reconnected; edit cancelled");
             noPending(db,user,split,steam);
             backup(id,version,original);
@@ -482,10 +542,11 @@ public final class Bridge {
                 p.setBytes(1,updated);p.setInt(2,id);p.setString(3,currentWorld);p.setInt(4,version);p.setBoolean(5,dead);p.setBytes(6,original);
                 if(p.executeUpdate()!=1)throw new IllegalStateException("Character record changed; reload");
                 if(zone!=null)persistRevivalZone(c,zone);
+                else if(revive)cancelRevivalZone(c,currentWorld,id);
                 c.commit();
             }catch(Exception e){try{c.rollback(savepoint);}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
-            if(revive){if(deathPath!=null)synchronized(capturedDeaths){capturedDeaths.remove(deathPath);}revivalZones.put(id,zone);
-                return (restored>=0?"Character revived; inventory restored: "+restored+" items":"Character revived; no matching death inventory backup")+(Agent.revivalProtectionHook?"; 100m zombie clearance queued":"; zombie clearance hook unavailable");}
+            if(revive){if(deathPath!=null)synchronized(capturedDeaths){capturedDeaths.remove(deathPath);}if(zone!=null)revivalZones.put(id,zone);else revivalZones.remove(id);
+                return (restored>=0?"Character revived; inventory restored: "+restored+" items":"Character revived; no matching death inventory backup")+(zone==null?"; zombie clearance disabled":Agent.revivalProtectionHook?"; "+zone.radius+"m zombie clearance queued":"; zombie clearance hook unavailable");}
             return "Saved offline; applies at next login";
         }
     }

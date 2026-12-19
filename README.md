@@ -59,3 +59,5 @@ Version 0.29: SFTP host, port, username, password, remote directory and SSH fing
 
 Version 0.30: Revived characters receive a persisted, one-time zombie clearance in a 100-tile horizontal radius. Loaded zombies are removed through the game's admin removal routine (reanimated player zombies are killed normally to preserve their corpse inventory). Work is batched, nearest zombies first, and a short clearance window after the player reconnects handles newly materialized zombies. Unloaded chunks are not forced to load. Pending clearance survives a server restart. Requires server bridge v0.18.
 
+Version 0.32: Optional zombie clearance (radius 1–300 tiles, default 100) and persistent desktop settings. Server admins can use /revive <username|@characterID> [radius 0–300] in the in-game chat or server console. A matching death inventory checkpoint is required; offline characters are restored with their nested and modded items. Radius 0 disables clearance. Requires server bridge v0.20 and one server restart.
+

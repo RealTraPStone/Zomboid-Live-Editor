@@ -440,7 +440,7 @@ internal class EditorForm:Form {
         start.SelectedIndexChanged+=(s,e)=>{Appearance.Current.StartPage=start.SelectedItem.ToString();SaveAppearance();};
         gridMode.CheckedChanged+=(s,e)=>{Appearance.Current.Grid=gridMode.Checked;SaveAppearance();ApplyAppearance();RenderCatalog();};
     }
-    void SaveAppearance(){try{Appearance.Save();}catch(Exception e){Write("Darstellung konnte nicht gespeichert werden: "+e.Message);}}
+    internal void SaveAppearance(){try{Appearance.Save();}catch(Exception e){Write("Darstellung konnte nicht gespeichert werden: "+e.Message);}}
     void ApplyAppearance(){
         int size=Appearance.IconSize;
         if(icons.ImageSize.Width!=size){icons.ImageSize=new Size(size,size);}
@@ -786,50 +786,63 @@ internal sealed class SavedPlayersForm : Form {
     readonly ListView list=new ListView();
     readonly Label message=new Label(),page=new Label();
     readonly Button prev=new Button(),next=new Button(),open=new Button(),reload=new Button(),revive=new Button();
+    readonly CheckBox zombieClearance=new CheckBox(){Text="Zombie-Bereinigung",AutoSize=true,Margin=new Padding(5,8,12,4)};
+    readonly NumericUpDown zombieRadius=new NumericUpDown(){Minimum=1,Maximum=300,Value=100,Width=90};
     int offset;bool busy;
     public SavedPlayersForm(EditorForm parent,Func<string,Task<string>> command){
-        Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);editor=parent;bridge=command;Text="Gespeicherte Charaktere der laufenden Welt";Size=new Size(850,570);MinimumSize=new Size(650,420);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
+        Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);editor=parent;bridge=command;Text="Gespeicherte Charaktere der laufenden Welt";Size=new Size(850,610);MinimumSize=new Size(650,460);StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(21,27,23);ForeColor=Color.WhiteSmoke;
         var top=new FlowLayoutPanel(){Dock=DockStyle.Top,Height=64,MinimumSize=new Size(0,60),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};
         reload.Text="Aktualisieren";reload.Width=125;prev.Text="‹";prev.Width=45;next.Text="›";next.Width=45;page.AutoSize=true;page.Margin=new Padding(8,7,0,0);
         top.Controls.Add(reload);top.Controls.Add(prev);top.Controls.Add(next);top.Controls.Add(page);
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.BackColor=Color.FromArgb(28,36,30);list.ForeColor=Color.WhiteSmoke;list.HideSelection=false;
         foreach(var c in new[]{"ID","Benutzername","Charakter","Slot","Status"})list.Columns.Add(c,c=="ID"||c=="Slot"?65:c=="Status"?115:250);
-        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=88,MinimumSize=new Size(0,72),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);revive.Text="Charakter wiederbeleben";revive.Width=210;bottom.Controls.Add(revive);bottom.SetFlowBreak(revive,true);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);bottom.SizeChanged+=(sender,e)=>message.MaximumSize=new Size(Math.Max(180,bottom.ClientSize.Width-24),0);
+        var bottom=new FlowLayoutPanel(){Dock=DockStyle.Bottom,Height=88,MinimumSize=new Size(0,72),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),WrapContents=true};open.Text="Offline bearbeiten";open.Width=156;bottom.Controls.Add(open);revive.Text="Charakter wiederbeleben";revive.Width=210;bottom.Controls.Add(revive);bottom.SetFlowBreak(revive,true);zombieClearance.Checked=Appearance.Current.RevivalZombieClearance;zombieRadius.Value=Appearance.Current.RevivalZombieRadius;bottom.Controls.Add(zombieClearance);bottom.Controls.Add(new Label(){Text="Radius (m)",AutoSize=true,Margin=new Padding(4,8,4,0)});bottom.Controls.Add(zombieRadius);bottom.SetFlowBreak(zombieRadius,true);message.AutoSize=true;message.MaximumSize=new Size(600,0);message.Text=Localization.T("Online-Spieler über die normale Spielerliste bearbeiten.");bottom.Controls.Add(message);bottom.SizeChanged+=(sender,e)=>message.MaximumSize=new Size(Math.Max(180,bottom.ClientSize.Width-24),0);
         Controls.Add(list);Controls.Add(bottom);Controls.Add(top);
         reload.Click+=async(s,e)=>await LoadSaved();prev.Click+=async(s,e)=>{if(!busy){offset=Math.Max(0,offset-100);await LoadSaved();}};next.Click+=async(s,e)=>{if(!busy){offset+=100;await LoadSaved();}};
         open.Click+=(s,e)=>OpenSelected();list.DoubleClick+=(s,e)=>OpenSelected();
         list.SelectedIndexChanged+=(s,e)=>UpdateActions();revive.Click+=async(s,e)=>await ReviveSelected();
+        zombieClearance.CheckedChanged+=(s,e)=>{Appearance.Current.RevivalZombieClearance=zombieClearance.Checked;editor.SaveAppearance();UpdateActions();};
+        zombieRadius.ValueChanged+=(s,e)=>{Appearance.Current.RevivalZombieRadius=(int)zombieRadius.Value;editor.SaveAppearance();};
         Appearance.Apply(this);Shown+=async(s,e)=>await LoadSaved();UpdateActions();
     }
     void UpdateActions(){
         string state=list.SelectedItems.Count>0?list.SelectedItems[0].SubItems[4].Text:"";
         open.Enabled=!busy&&state=="Offline";
-        revive.Enabled=!busy&&state=="Dead";
+        revive.Enabled=!busy&&state=="Dead";zombieClearance.Enabled=!busy;zombieRadius.Enabled=!busy&&zombieClearance.Checked;
+    }
+    static string BuildRevivalCommand(string encoded,bool requireInventory,int radius){
+        string value=Convert.ToBase64String(Encoding.UTF8.GetBytes(radius.ToString())).TrimEnd('=').Replace('+','-').Replace('/','_');
+        return "zle1 "+(requireInventory?"reviveWithInventoryConfigured":"reviveConfigured")+" "+encoded+" - "+value;
     }
     async Task ReviveSelected(){
         if(busy||list.SelectedItems.Count==0||list.SelectedItems[0].SubItems[4].Text!="Dead")return;
         var selected=list.SelectedItems[0];
-        if(MessageBox.Show(Localization.T("Diesen Charakter wiederbeleben? Der Spieler muss ausgeloggt bleiben und kann anschließend erneut beitreten.")+"\n"+selected.SubItems[2].Text,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        int radius=zombieClearance.Checked?(int)zombieRadius.Value:0;
+        if(MessageBox.Show(Localization.T("Diesen Charakter wiederbeleben? Der Spieler muss ausgeloggt bleiben und kann anschließend erneut beitreten.")+"\n"+selected.SubItems[2].Text+"\n"+Localization.T("Zombie-Bereinigung")+" · "+(radius==0?Localization.T("Aus"):radius+" m"),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
         busy=true;reload.Enabled=false;UpdateActions();
         bool success=false;string outcome="";
         try{
             string encoded=Convert.ToBase64String(Encoding.UTF8.GetBytes("@"+selected.Text)).TrimEnd('=').Replace('+','-').Replace('/','_');
-            string result=await bridge("zle1 reviveWithInventory "+encoded+" - -");
+            string result=await bridge(BuildRevivalCommand(encoded,true,radius));
             string[] reply=result.Split(new[]{' '},3);
-            if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Server-Erweiterung v0.16 oder neuer erforderlich."));
+            if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Server-Erweiterung v0.19 oder neuer erforderlich."));
             string decoded=Encoding.UTF8.GetString(Convert.FromBase64String(reply[2]));
             if(reply[1]!="OK"&&decoded=="No matching death inventory backup"){
                 if(MessageBox.Show(Localization.T("Keine passende Inventarsicherung vorhanden. Charakter trotzdem ohne Inventarwiederherstellung wiederbeleben?"),Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)throw new OperationCanceledException(Localization.T("Wiederbelebung abgebrochen."));
                 await Task.Delay(1050);
-                result=await bridge("zle1 revive "+encoded+" - -");reply=result.Split(new[]{' '},3);
+                result=await bridge(BuildRevivalCommand(encoded,false,radius));reply=result.Split(new[]{' '},3);
                 if(reply.Length!=3||reply[0]!="ZLE1")throw new Exception(Localization.T("Ungültige Serverantwort."));
                 decoded=Encoding.UTF8.GetString(Convert.FromBase64String(reply[2]));
             }
-            if(reply[1]!="OK"&&decoded=="Unknown operation")throw new Exception(Localization.T("Server-Erweiterung v0.16 oder neuer erforderlich."));
+            if(reply[1]!="OK"&&decoded=="Unknown operation")throw new Exception(Localization.T("Server-Erweiterung v0.19 oder neuer erforderlich."));
             if(reply[1]!="OK")throw new Exception(decoded);
             var count=Regex.Match(decoded,@"inventory restored: (\d+) items");
             outcome=count.Success?Localization.T("Charakter wiederbelebt. Inventar wiederhergestellt:")+" "+count.Groups[1].Value+" "+Localization.T("Items"):Localization.T("Charakter wiederbelebt. Keine Inventarsicherung vorhanden.");
-            outcome+=" "+Localization.T(decoded.Contains("100m zombie clearance queued")?"Zombie-Bereinigung (100 m) vorgemerkt.":"Zombie-Bereinigung nicht verfügbar. Server-JAR v0.18 prüfen.");success=true;
+            var cleanup=Regex.Match(decoded,@"(\d+)m zombie clearance queued");
+            if(decoded.Contains("zombie clearance disabled"))outcome+=" "+Localization.T("Zombie-Bereinigung deaktiviert.");
+            else if(cleanup.Success)outcome+=" "+Localization.T("Zombie-Bereinigung vorgemerkt")+" ("+cleanup.Groups[1].Value+" m).";
+            else outcome+=" "+Localization.T("Zombie-Bereinigung nicht verfügbar. Server-JAR v0.19 prüfen.");
+            success=true;
         }catch(Exception e){message.Text=e.Message;}
         await Task.Delay(1050);
         if(IsDisposed)return;

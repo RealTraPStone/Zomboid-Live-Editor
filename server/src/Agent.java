@@ -36,6 +36,7 @@ public final class Agent {
             try{
                 byte[] result=patch(bytes);
                 System.out.println("[ZLE] RCON extension ready.");
+                try{result=patchCommand(result,true);System.out.println("[ZLE] Admin revival command ready.");}catch(IOException e){System.err.println("[ZLE] Admin revival command unavailable: "+e);}
                 return result;
             }catch(Throwable e){System.err.println("[ZLE] RCON hook skipped: "+e);return null;}
         }
@@ -131,12 +132,15 @@ public final class Agent {
         if(process!=1||loads!=1||writes!=2)throw new IOException("Unexpected database methods");
         return bytes;
     }
-    static byte[] patch(byte[] bytes)throws IOException{
+    static byte[] patch(byte[] bytes)throws IOException{return patchCommand(bytes,false);}
+    static byte[] patchCommand(byte[] bytes,boolean chat)throws IOException{
+        String target=chat?"handleServerCommand":"rcon",original=chat?"zleOriginalServerCommand":"zleOriginalRcon";
+        String descriptor=chat?"(Ljava/lang/String;Lzombie/core/raknet/UdpConnection;)Ljava/lang/String;":"(Ljava/lang/String;)Ljava/lang/String;";
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));
         if(in.readInt()!=0xCAFEBABE)throw new IOException("Invalid class");
         in.readUnsignedShort();in.readUnsignedShort();
         int poolCount=in.readUnsignedShort();
-        if(poolCount>65528)throw new IOException("Constant pool full");
+        if(poolCount>65527)throw new IOException("Constant pool full");
         String[] utf=new String[poolCount];
         for(int i=1;i<poolCount;i++){
             int tag=in.readUnsignedByte();
@@ -158,8 +162,8 @@ public final class Agent {
         int methodStart=-1,methodName=-1,methodDesc=-1,access=0;
         for(int i=0;i<methods;i++){
             int start=pos(bytes,in),flags=in.readUnsignedShort(),name=in.readUnsignedShort(),desc=in.readUnsignedShort();
-            if("zleOriginalRcon".equals(utf[name]))throw new IOException("Already patched");
-            if("rcon".equals(utf[name])&&"(Ljava/lang/String;)Ljava/lang/String;".equals(utf[desc])&&(flags&8)!=0){
+            if(original.equals(utf[name]))throw new IOException("Already patched");
+            if(target.equals(utf[name])&&descriptor.equals(utf[desc])&&(flags&8)!=0){
                 if(methodStart>=0)throw new IOException("Duplicate method");
                 methodStart=start;methodName=name;methodDesc=desc;access=flags;
             }
@@ -168,23 +172,24 @@ public final class Agent {
         int methodsEnd=pos(bytes,in);
         if(methodStart<0)throw new IOException("Unsupported RCON signature");
         ByteArrayOutputStream data=new ByteArrayOutputStream(bytes.length+256);DataOutputStream out=new DataOutputStream(data);
-        out.write(bytes,0,8);out.writeShort(poolCount+7);out.write(bytes,10,poolEnd-10);
+        out.write(bytes,0,8);out.writeShort(poolCount+(chat?8:7));out.write(bytes,10,poolEnd-10);
         int originalName=poolCount,bridgeName=poolCount+1,bridgeClass=poolCount+2,dispatchName=poolCount+3,nameType=poolCount+4,methodRef=poolCount+5,codeName=poolCount+6;
-        out.writeByte(1);out.writeUTF("zleOriginalRcon");
+        out.writeByte(1);out.writeUTF(original);
         out.writeByte(1);out.writeUTF("zle/Bridge");
         out.writeByte(7);out.writeShort(bridgeName);
-        out.writeByte(1);out.writeUTF("dispatch");
-        out.writeByte(12);out.writeShort(dispatchName);out.writeShort(methodDesc);
+        out.writeByte(1);out.writeUTF(chat?"dispatchChat":"dispatch");
+        out.writeByte(12);out.writeShort(dispatchName);out.writeShort(chat?poolCount+7:methodDesc);
         out.writeByte(10);out.writeShort(bridgeClass);out.writeShort(nameType);
         out.writeByte(1);out.writeUTF("Code");
+        if(chat){out.writeByte(1);out.writeUTF("(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/String;");}
         out.write(bytes,poolEnd,methodsStart-poolEnd);out.writeShort(methods+1);
         int nameOffset=methodStart+2;
         out.write(bytes,methodsStart+2,nameOffset-(methodsStart+2));
         out.writeShort(originalName);out.write(bytes,nameOffset+2,methodsEnd-nameOffset-2);
         out.writeShort(access);out.writeShort(methodName);out.writeShort(methodDesc);out.writeShort(1);
-        out.writeShort(codeName);out.writeInt(17);
-        out.writeShort(1);out.writeShort(1);out.writeInt(5);
-        out.writeByte(0x2a);out.writeByte(0xb8);out.writeShort(methodRef);out.writeByte(0xb0);
+        out.writeShort(codeName);out.writeInt(chat?18:17);
+        out.writeShort(chat?2:1);out.writeShort(chat?2:1);out.writeInt(chat?6:5);
+        out.writeByte(0x2a);if(chat)out.writeByte(0x2b);out.writeByte(0xb8);out.writeShort(methodRef);out.writeByte(0xb0);
         out.writeShort(0);out.writeShort(0);
         out.write(bytes,methodsEnd,bytes.length-methodsEnd);
         return data.toByteArray();

@@ -17,7 +17,9 @@ internal sealed class AppearanceSettings {
     public string TextColor {get;set;}
     public bool AutoGameCheck {get;set;}
     public bool AutoEditorUpdate {get;set;}
-    public AppearanceSettings(){Theme="Graphit";Accent="";FontSize=10;Grid=false;Density="Komfortabel";StartPage="Übersicht";Language="de";AutoGameCheck=true;AutoEditorUpdate=true;}
+    public bool RevivalZombieClearance {get;set;}
+    public int RevivalZombieRadius {get;set;}
+    public AppearanceSettings(){RevivalZombieClearance=true;RevivalZombieRadius=100;Theme="Graphit";Accent="";FontSize=10;Grid=false;Density="Komfortabel";StartPage="Übersicht";Language="de";AutoGameCheck=true;AutoEditorUpdate=true;}
 }
 internal sealed class Palette {
     public Color Background,Surface,Sidebar,Field,Border,Text,Muted,Accent,AccentText,Hover,Selected;
@@ -58,7 +60,7 @@ internal static class Appearance {
                     if(!Themes.ContainsValue(result.Theme))result.Theme="Graphit";
                     if(result.Language!="en")result.Language="de";result.FontSize=Math.Max(9,Math.Min(13,result.FontSize));
                     if(!new[]{"Kompakt","Komfortabel","Groß"}.ContainsValue(result.Density))result.Density="Komfortabel";
-                    return result;
+                    result.RevivalZombieRadius=Math.Max(1,Math.Min(300,result.RevivalZombieRadius));return result;
                 }
             }
         }catch{}
